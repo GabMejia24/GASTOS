@@ -17,7 +17,10 @@ const CALLABLE = [
   'fin_account_balances',
   'fin_archive_account',
   'fin_archive_category',
+  'fin_category_movements',
+  'fin_month_comparison',
   'fin_month_summary',
+  'fin_month_top',
   'fin_save_account',
   'fin_save_category',
   'fin_set_balance',
@@ -41,7 +44,10 @@ const WRITES: Record<string, string> = {
 /** And of each one that only reads. */
 const READS: Record<string, string> = {
   fin_account_balances: 'fin_account_balances()',
+  fin_category_movements: "fin_category_movements('2027-01-01', $1)",
+  fin_month_comparison: "fin_month_comparison('2027-01-01')",
   fin_month_summary: "fin_month_summary('2027-01-01')",
+  fin_month_top: "fin_month_top('2027-01-01', 5)",
 };
 const CALLS = { ...WRITES, ...READS };
 
