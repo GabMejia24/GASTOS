@@ -42,6 +42,17 @@ describe('parseAmount', () => {
     expect(parseAmount('-RD$ -5', { negative: true })).toBeNull();
   });
 
+  it('refuses the symbol of another currency when the currency is known', () => {
+    expect(parseAmount('US$ 100', { currency: 'DOP' })).toBeNull();
+    expect(parseAmount('RD$ 100', { currency: 'USD' })).toBeNull();
+    expect(parseAmount('RD$ 100', { currency: 'DOP' })).toBe('100.00');
+    expect(parseAmount('US$ 100', { currency: 'USD' })).toBe('100.00');
+    expect(parseAmount('100', { currency: 'USD' })).toBe('100.00');
+    expect(parseAmount('-US$ 1', { currency: 'DOP', negative: true })).toBeNull();
+    expect(parseAmount('US$ 100')).toBe('100.00');
+    expect(parseAmount('RD$ 100')).toBe('100.00');
+  });
+
   it('says how to write an amount', () => expect(AMOUNT_PROBLEM).toBe('Escribe el monto así: 1,234.50'));
 });
 

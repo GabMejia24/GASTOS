@@ -68,7 +68,7 @@ function Screens({ client, allowSignup }: { client: Client & DataClient; allowSi
 
   // Keyed by account, so nothing of one person's reaches the next.
   return (
-    <FinanceProvider key={userId} client={client} userId={userId!} signedIn={signedIn}>
+    <FinanceProvider key={userId} client={client} signedIn={signedIn}>
       <Routes>
         <Route element={<Shell />}>
           <Route path="/" element={<HomeScreen />} />

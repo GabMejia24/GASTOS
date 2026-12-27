@@ -5,18 +5,23 @@ export const AMOUNT_PROBLEM = 'Escribe el monto así: 1,234.50';
 const SYMBOLS: Record<Currency, string> = { DOP: 'RD$', USD: 'US$' };
 export const currencySymbol = (currency: Currency) => SYMBOLS[currency];
 
-/** A minus, the currency and a minus again (only one may be there), then commas by thousands or none. */
-const AMOUNT = /^([-−])?\s*(?:(?:RD|US)\$\s*)?([-−])?([1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/;
+/** A minus, the currency symbol and a minus again (only one may be there), then commas by thousands or none. */
+const AMOUNT = /^([-−])?\s*(?:((?:RD|US)\$)\s*)?([-−])?([1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?$/;
 
 /**
  * What was typed as the database takes it, such as '1234.50', or null when it is not clearly
- * an amount: better to ask again than to save another number.
+ * an amount: better to ask again than to save another number. With a `currency`, the symbol
+ * of the other one is refused.
  */
-export function parseAmount(text: string, { negative = false }: { negative?: boolean } = {}): string | null {
+export function parseAmount(
+  text: string,
+  { negative = false, currency }: { negative?: boolean; currency?: Currency } = {},
+): string | null {
   // Both ends and the gap after the currency may carry non-breaking spaces; \s and trim cover them.
   const match = AMOUNT.exec(text.trim());
   if (!match) return null;
-  const [, before, after, whole, cents = ''] = match;
+  const [, before, symbol, after, whole, cents = ''] = match;
+  if (currency && symbol && symbol !== SYMBOLS[currency]) return null;
   const minus = before ?? after;
   if (minus && (!negative || (before && after))) return null;
   const digits = whole!.replaceAll(',', '');

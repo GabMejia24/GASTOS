@@ -55,7 +55,6 @@ export const useStaleNotice = () => useProvided().notice;
 
 type Props = {
   client: DataClient;
-  userId: string;
   /** Whether requests would go out as this account right now. */
   signedIn: () => Promise<boolean>;
   children: ReactNode;
@@ -151,9 +150,10 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
       try {
         await change(api);
       } catch (error) {
+        const message = errorMessage(error);
         // The screen may be what is wrong, or the change may have arrived after all.
         await read();
-        return { ok: false, message: errorMessage(error) };
+        return { ok: false, message };
       }
       unread.current = true;
       await read();

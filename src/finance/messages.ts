@@ -5,7 +5,8 @@ export const LOAD_FAILED = 'No se pudieron cargar tus datos.';
 export const MONTH_FAILED = 'No se pudo cargar ese mes. Inténtalo de nuevo.';
 export const REFRESH_FAILED = 'No se pudieron actualizar tus datos.';
 export const SAVED_NOT_REFRESHED = 'Guardado, pero no se pudieron actualizar los números.';
-const UNKNOWN = 'No se pudo guardar. Inténtalo de nuevo en un momento.';
+const UNKNOWN_OUTCOME = 'No sabemos si se guardó. Revisa la pantalla antes de repetirlo.';
+const REFUSED = 'No se pudo guardar. Inténtalo de nuevo en un momento.';
 
 const MESSAGES: Record<string, string> = {
   not_found: 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.',
@@ -15,17 +16,15 @@ const MESSAGES: Record<string, string> = {
   no_usd_line: 'Esta tarjeta no tiene línea en dólares.',
 };
 
-export function isConnectionError(error: unknown) {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
-  const message = (error as Partial<ApiError> | null)?.message ?? '';
-  return /fetch|network|load failed/i.test(message);
-}
+/** Five characters: the database itself answered, so nothing was saved. */
+const SQLSTATE = /^[0-9A-Z]{5}$/;
 
+/** Why a change that was sent did not end well. */
 export function errorMessage(error: unknown): string {
-  if (isConnectionError(error)) return NEEDS_CONNECTION;
-  const { code, message = '' } = (error ?? {}) as Partial<ApiError>;
+  const { code = '', message = '' } = (error ?? {}) as Partial<ApiError>;
   if (Object.hasOwn(MESSAGES, message)) return MESSAGES[message]!;
   // The database names the index that refused the repeat.
   if (code === '23505' && message.includes('fin_categories')) return 'Ya tienes una categoría con ese nombre.';
-  return UNKNOWN;
+  // Anything else, such as a lost answer or a gateway's, may come after the change was saved.
+  return SQLSTATE.test(code) ? REFUSED : UNKNOWN_OUTCOME;
 }

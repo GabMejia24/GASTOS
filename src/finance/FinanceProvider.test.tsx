@@ -14,6 +14,8 @@ import { createFakeAuth, session } from '@/test/fakeAuth';
 import { createFakeDb } from '@/test/fakeDb';
 
 const SAVE_OFFLINE = 'Necesitas conexión para guardar cambios.';
+const MAYBE_SAVED = 'No sabemos si se guardó. Revisa la pantalla antes de repetirlo.';
+const NOT_SAVED = 'No se pudo guardar. Inténtalo de nuevo en un momento.';
 const LOAD_FAILED = 'No se pudieron cargar tus datos.';
 const SAVED_NOT_REFRESHED = 'Guardado, pero no se pudieron actualizar los números.';
 const REFRESH_FAILED = 'No se pudieron actualizar tus datos.';
@@ -68,7 +70,7 @@ function setup({ db = createFakeDb(seed()), signedIn = vi.fn(async () => true), 
   const tree = (
     <AuthProvider client={auth.client} sessions={createSessionGuard(createSafeStorage(), 'gastos-test')}>
       <MemoryRouter>
-        <FinanceProvider client={db.client} userId="user-a" signedIn={signedIn}>
+        <FinanceProvider client={db.client} signedIn={signedIn}>
           <Routes>
             <Route element={<Shell />}>
               <Route path="/" element={<Probe />} />
@@ -201,9 +203,40 @@ describe('saving', () => {
     await user.type(await ready(), '500');
     db.fail('fin_set_budget');
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(SAVE_OFFLINE);
+    expect(await screen.findByRole('alert')).toHaveTextContent(MAYBE_SAVED);
     expect(screen.getByLabelText('Presupuesto')).toHaveValue('500');
     expect(db.names().filter((name) => name === 'fin_set_budget')).toHaveLength(1);
+  });
+
+  it.each([
+    ['the connection drops', { code: '', message: 'TypeError: Failed to fetch' }],
+    ['a gateway answers', { code: '', message: '<html>502 Bad Gateway</html>' }],
+    ['the API, not the database, complains', { code: 'PGRST301', message: 'JWT expired' }],
+  ])('shows what was saved, and does not call it failed, when %s after saving', async (_, error) => {
+    const { db, user } = setup();
+    await user.type(await ready(), '500');
+    db.lose('fin_set_budget', error);
+    const before = db.calls.length;
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(MAYBE_SAVED);
+    expect(screen.getByText('2027-01-01: 100 de 500')).toBeInTheDocument();
+    expect(db.names(before)).toEqual(['fin_set_budget', ...READS]);
+  });
+
+  it.each([
+    ['a known refusal', 'not_found', 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.'],
+    ['another refusal', 'numeric field overflow', NOT_SAVED],
+  ])('keeps the message of %s when the network drops before reading again', async (_, message, text) => {
+    const db = createFakeDb(seed());
+    const { user } = setup({ db });
+    await user.type(await ready(), '500');
+    db.fail('fin_set_budget', { code: '22003', message });
+    const held = db.hold('fin_set_budget');
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(held.waiting()).toBe(1));
+    offline();
+    await act(async () => held.stop());
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 
   it('does not send a change as another account', async () => {
@@ -437,6 +470,14 @@ describe('messages', () => {
     ['missing_value', 'No se pudo guardar. Inténtalo de nuevo en un momento.'],
     ['constructor', 'No se pudo guardar. Inténtalo de nuevo en un momento.'],
   ])('explains %s', (message, text) => expect(errorMessage({ code: 'P0001', message })).toBe(text));
+
+  it('trusts a refusal of the database, and nothing else, to mean it did not save', () => {
+    expect(errorMessage({ code: '57014', message: 'canceling statement due to statement timeout' })).toBe(NOT_SAVED);
+    expect(errorMessage({ code: '', message: 'ending_taken' })).toBe('Otra cuenta de ese banco ya usa esa terminación.');
+    expect(errorMessage({ code: '', message: 'Failed to fetch' })).toBe(MAYBE_SAVED);
+    expect(errorMessage(new Error('boom'))).toBe(MAYBE_SAVED);
+    expect(errorMessage(undefined)).toBe(MAYBE_SAVED);
+  });
 
   it('knows a repeated category name from other repeats', () => {
     const repeated = (index: string) => ({ code: '23505', message: `duplicate key value violates unique constraint "${index}"` });

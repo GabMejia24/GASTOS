@@ -43,7 +43,7 @@ export function createFakeDb(seed: Seed = {}) {
 
   /** Every query and function call, in the order they were sent. */
   const calls: { name: string; args?: Row }[] = [];
-  const failures: { name: string; error: DbError; times: number }[] = [];
+  const failures: { name: string; error: DbError; times: number; applied: boolean }[] = [];
   const holds = new Map<string, (() => void)[]>();
 
   function answer(name: string, args: Row | undefined, work: () => unknown): Promise<Reply> {
@@ -52,6 +52,7 @@ export function createFakeDb(seed: Seed = {}) {
     let reply: Reply;
     if (failure) {
       failure.times -= 1;
+      if (failure.applied) work();
       reply = { data: null, error: failure.error };
     } else {
       // Worked out when asked, so a held answer is as old as its request.
@@ -192,7 +193,11 @@ export function createFakeDb(seed: Seed = {}) {
     names: (start = 0) => calls.slice(start).map((call) => call.name),
     /** The next `times` calls of this table or function answer with an error. */
     fail(name: string, error: DbError = CONNECTION_ERROR, times = 1) {
-      failures.push({ name, error, times });
+      failures.push({ name, error, times, applied: false });
+    },
+    /** The next call does its work and then answers with an error: the answer was lost on the way. */
+    lose(name: string, error: DbError = CONNECTION_ERROR) {
+      failures.push({ name, error, times: 1, applied: true });
     },
     /** From now on the answers of `name` wait to be released. */
     hold(name: string) {
