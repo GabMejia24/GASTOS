@@ -400,6 +400,21 @@ describe('balances', () => {
     expect(await balanceOf(db, card)).toEqual({ DOP: 100 });
   });
 
+  it.each([
+    ['pesos', 'DOP', 100, { DOP: 900, USD: 50 }, { DOP: 4900 }],
+    // The debit account has no dollars: they leave it in pesos, at the rate.
+    ['dollars', 'USD', 10, { DOP: 1000, USD: 40 }, { DOP: 4400 }],
+  ])('pays a card with a dollar line in %s from a debit account', async (_name, currency, amount, onCard, onDebit) => {
+    const { db, data } = context();
+    const card = await account(db, USER_A, 'credit', true);
+    await note(db, card, 1000);
+    await note(db, card, 50, 'USD');
+    await note(db, data.debit, 5000);
+    await movement(db, { type: 'own', account_id: data.debit, to_account_id: card, currency, amount });
+    expect(await balanceOf(db, card)).toEqual(onCard);
+    expect(await balanceOf(db, data.debit)).toEqual(onDebit);
+  });
+
   it('adds dollars in pesos to a card without a dollar line', async () => {
     const { db, data } = context();
     await note(db, data.card, 100);
@@ -517,8 +532,10 @@ describe('the movements table', () => {
     ['an unknown type', { type: 'loan' }],
     ['a long merchant', { merchant: 'x'.repeat(121) }],
     ['a zero amount', { amount: 0 }],
+    ['an amount that is not a number', { amount: 'NaN' }],
     ['another currency', { currency: 'EUR' }],
     ['a zero rate', { currency: 'USD', usd_rate: 0 }],
+    ['a rate that is not a number', { currency: 'USD', usd_rate: 'NaN' }],
     ['a rate on pesos', { usd_rate: 60 }],
     ['a share over 100', { own_percent: 101 }],
     ['a negative share', { own_percent: -1 }],

@@ -12,9 +12,9 @@ create table public.fin_movements (
   occurred_at timestamptz,          -- null when the time is not known
   type text not null check (type in ('expense', 'refund', 'income', 'debt_payment', 'savings', 'own')),
   merchant text not null default '' check (char_length(merchant) <= 120),
-  amount numeric(14,2) not null check (amount > 0),
+  amount numeric(14,2) not null check (amount > 0 and amount <> 'NaN'),
   currency text not null check (currency in ('DOP', 'USD')),
-  usd_rate numeric(10,4) check (usd_rate > 0),
+  usd_rate numeric(10,4) check (usd_rate > 0 and usd_rate <> 'NaN'),
   category_id uuid,
   own_percent int not null default 100 check (own_percent between 0 and 100),
   account_id uuid,

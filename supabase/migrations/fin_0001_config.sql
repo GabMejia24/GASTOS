@@ -5,6 +5,9 @@
 
 -- ---------------------------------------------------------------------------
 -- Tables
+--
+-- numeric accepts 'NaN', which sorts above every number: each check of an amount
+-- names it.
 -- ---------------------------------------------------------------------------
 
 create table public.fin_categories (
@@ -28,8 +31,8 @@ create table public.fin_accounts (
   bank text not null default '' check (char_length(bank) <= 40),
   kind text not null check (kind in ('credit', 'debit', 'savings', 'wallet', 'cash')),
   has_usd_line boolean not null default false,
-  limit_dop numeric(14,2) check (limit_dop >= 0),
-  limit_usd numeric(14,2) check (limit_usd >= 0),
+  limit_dop numeric(14,2) check (limit_dop >= 0 and limit_dop <> 'NaN'),
+  limit_usd numeric(14,2) check (limit_usd >= 0 and limit_usd <> 'NaN'),
   closing_day int check (closing_day between 1 and 31),
   payment_day int check (payment_day between 1 and 31),
   note text not null default '' check (char_length(note) <= 500),
@@ -54,7 +57,7 @@ create table public.fin_balances (
   user_id uuid not null,
   account_id uuid not null,
   currency text not null check (currency in ('DOP', 'USD')),
-  amount numeric(14,2) not null,
+  amount numeric(14,2) not null check (amount <> 'NaN'),
   noted_at timestamptz not null,
   foreign key (account_id, user_id) references public.fin_accounts (id, user_id) on delete cascade
 );
@@ -62,7 +65,7 @@ create table public.fin_balances (
 create table public.fin_rates (
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
   month date not null check (extract(day from month) = 1),
-  usd_rate numeric(10,4) not null check (usd_rate > 0),
+  usd_rate numeric(10,4) not null check (usd_rate > 0 and usd_rate <> 'NaN'),
   primary key (user_id, month)
 );
 
@@ -70,7 +73,7 @@ create table public.fin_budgets (
   user_id uuid not null,
   category_id uuid not null,
   month date not null check (extract(day from month) = 1),
-  amount numeric(14,2) not null check (amount >= 0),
+  amount numeric(14,2) not null check (amount >= 0 and amount <> 'NaN'),
   primary key (category_id, month),
   foreign key (category_id, user_id) references public.fin_categories (id, user_id) on delete cascade
 );
@@ -166,8 +169,7 @@ $$;
 -- ---------------------------------------------------------------------------
 -- Functions
 --
--- numeric accepts 'NaN', which passes the ">= 0" checks and would spoil every
--- sum, so the functions refuse it.
+-- The functions refuse 'NaN' before the tables would, with an error of their own.
 -- ---------------------------------------------------------------------------
 
 create function public.fin_start()

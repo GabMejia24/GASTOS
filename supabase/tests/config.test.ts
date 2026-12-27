@@ -440,3 +440,29 @@ describe('values that are not values', () => {
     expect(await state()).toEqual(before);
   });
 });
+
+// numeric accepts 'NaN', which sorts above every number and so passes ">= 0".
+describe('the tables', () => {
+  it.each([
+    ['a peso limit', "insert into public.fin_accounts (user_id, name, kind, limit_dop) values ($1, 'x', 'credit', 'NaN')"],
+    [
+      'a dollar limit',
+      "insert into public.fin_accounts (user_id, name, kind, has_usd_line, limit_usd) values ($1, 'x', 'credit', true, 'NaN')",
+    ],
+    [
+      'a balance',
+      `with a as (insert into public.fin_accounts (user_id, name, kind) values ($1, 'x', 'cash') returning id, user_id)
+       insert into public.fin_balances (user_id, account_id, currency, amount, noted_at)
+       select user_id, id, 'DOP', 'NaN', now() from a`,
+    ],
+    ['a rate', "insert into public.fin_rates (user_id, month, usd_rate) values ($1, '2027-01-01', 'NaN')"],
+    [
+      'a budget',
+      `with c as (insert into public.fin_categories (user_id, name, icon, position) values ($1, 'x', 'casa', 1)
+         returning id, user_id)
+       insert into public.fin_budgets (user_id, category_id, month, amount) select user_id, id, '2027-01-01', 'NaN' from c`,
+    ],
+  ])('refuse %s that is not a number', async (_name, sql) => {
+    await expect(context().db.query(sql, [USER_A])).rejects.toMatchObject({ code: '23514' });
+  });
+});
