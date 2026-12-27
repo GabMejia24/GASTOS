@@ -66,15 +66,18 @@ export async function seedDemo(db: PGlite, userId: string): Promise<void> {
   await db.exec(clock.rows[0]!.definition);
 
   // The app cannot write movements yet, so they go straight into the table.
+  // `time` is that of Santo Domingo; null when it is not known.
   async function movement(
     occurred_on: string,
+    time: string | null,
     type: string,
     merchant: string,
     amount: number,
     account_id: string,
     extra: Record<string, unknown> = {},
   ): Promise<void> {
-    const row = { user_id: userId, occurred_on, type, merchant, amount, currency: 'DOP', account_id, ...extra };
+    const occurred_at = time && `${occurred_on}T${time}:00-04:00`;
+    const row = { user_id: userId, occurred_on, occurred_at, type, merchant, amount, currency: 'DOP', account_id, ...extra };
     const columns = Object.keys(row);
     await db.query(
       `insert into public.fin_movements (${columns.join(', ')})
@@ -84,36 +87,60 @@ export async function seedDemo(db: PGlite, userId: string): Promise<void> {
   }
   const inCategory = (name: string) => ({ category_id: category(name) });
 
-  await movement('2026-12-05', 'expense', 'Supermercado Uno', 8000, first, inCategory('Comida'));
-  await movement('2026-12-10', 'expense', 'Tienda Hogar', 5000, debit, inCategory('Hogar'));
-  await movement('2026-12-15', 'expense', 'Estación Uno', 2000, second, inCategory('Transporte'));
-  await movement('2026-12-20', 'income', 'Empresa Uno', 50000, debit);
-  await movement('2026-12-22', 'expense', 'Cine Uno', 1000, cash, inCategory('Ocio'));
+  await movement('2026-12-05', '10:15', 'expense', 'Supermercado Uno', 8000, first, inCategory('Comida'));
+  await movement('2026-12-10', '16:40', 'expense', 'Tienda Hogar', 5000, debit, inCategory('Hogar'));
+  await movement('2026-12-15', '07:50', 'expense', 'Estación Uno', 2000, second, inCategory('Transporte'));
+  await movement('2026-12-20', null, 'income', 'Empresa Uno', 50000, debit);
+  await movement('2026-12-22', null, 'expense', 'Cine Uno', 1000, cash, inCategory('Ocio'));
 
-  await movement('2027-01-01', 'income', 'Empresa Uno', 50000, debit);
-  await movement('2027-01-02', 'expense', 'Tienda Hogar', 5000, debit, inCategory('Hogar'));
-  await movement('2027-01-03', 'expense', 'Tienda Uno', 2500, second, inCategory('Compras'));
-  await movement('2027-01-04', 'expense', 'Supermercado Uno', 2000, first, inCategory('Comida'));
-  await movement('2027-01-06', 'expense', 'Supermercado Uno', 3000, first, inCategory('Comida'));
-  await movement('2027-01-07', 'expense', 'Estación Uno', 1500, second, inCategory('Transporte'));
-  await movement('2027-01-08', 'expense', 'Servicio Uno', 10, first, {
+  await movement('2027-01-01', null, 'income', 'Empresa Uno', 50000, debit);
+  await movement('2027-01-02', '11:20', 'expense', 'Tienda Hogar', 5000, debit, {
+    ...inCategory('Hogar'),
+    note: 'Cortinas de la sala',
+  });
+  // 2,500 pesos, at the rate the bank charged that day.
+  await movement('2027-01-03', '15:05', 'expense', 'Tienda Uno', 40, first, {
+    ...inCategory('Compras'),
+    currency: 'USD',
+    usd_rate: 62.5,
+  });
+  await movement('2027-01-04', '18:30', 'expense', 'Supermercado Uno', 2000, first, {
+    ...inCategory('Comida'),
+    note: 'Compra de la quincena',
+  });
+  await movement('2027-01-06', '08:10', 'expense', 'Mercado Dos', 1800, first, inCategory('Comida'));
+  await movement('2027-01-06', '20:45', 'expense', 'Restaurante Dos', 700, first, {
+    ...inCategory('Comida'),
+    note: 'Cena en familia',
+  });
+  await movement('2027-01-07', '07:35', 'expense', 'Estación Uno', 1500, second, inCategory('Transporte'));
+  // At the rate of the month.
+  await movement('2027-01-08', '00:05', 'expense', 'Servicio Uno', 10, first, {
     ...inCategory('Suscripciones'),
     currency: 'USD',
   });
-  await movement('2027-01-09', 'expense', 'Cine Uno', 2000, second, inCategory('Ocio'));
-  await movement('2027-01-10', 'expense', 'Restaurante Uno', 4000, second, {
+  await movement('2027-01-09', '21:00', 'expense', 'Cine Uno', 2000, second, inCategory('Ocio'));
+  await movement('2027-01-10', '13:25', 'expense', 'Restaurante Uno', 4000, second, {
     ...inCategory('Vida social'),
     own_percent: 50,
     note: 'A medias',
   });
-  await movement('2027-01-11', 'debt_payment', 'Préstamo Uno', 3000, debit);
-  await movement('2027-01-12', 'own', 'Pago de tarjeta', 5000, debit, { to_account_id: first });
-  await movement('2027-01-13', 'savings', 'Ahorro del mes', 5000, debit);
-  await movement('2027-01-14', 'expense', 'Tienda Dos', 2000, first, { ...inCategory('Compras'), status: 'held' });
-  await movement('2027-01-15', 'expense', 'Comercio Uno', 500, cash);
-  await movement('2027-01-16', 'refund', 'Tienda Uno', 500, second, inCategory('Compras'));
-  await movement('2027-01-17', 'expense', 'Banco Uno', 100, debit, inCategory('Comisiones'));
+  await movement('2027-01-11', null, 'debt_payment', 'Préstamo Uno', 3000, debit);
+  await movement('2027-01-12', '09:00', 'own', 'Pago de tarjeta', 5000, debit, { to_account_id: first });
+  await movement('2027-01-12', '12:15', 'expense', 'Cafetería Uno', 500, first, inCategory('Comida'));
+  await movement('2027-01-13', null, 'savings', 'Ahorro del mes', 5000, debit);
+  await movement('2027-01-14', '17:55', 'expense', 'Tienda Dos', 2000, first, {
+    ...inCategory('Compras'),
+    status: 'held',
+    note: 'Por confirmar',
+  });
+  await movement('2027-01-15', null, 'expense', 'Comercio Uno', 500, cash);
+  await movement('2027-01-16', '10:40', 'refund', 'Tienda Uno', 500, second, {
+    ...inCategory('Compras'),
+    note: 'Devolución de una prenda',
+  });
+  await movement('2027-01-17', null, 'expense', 'Banco Uno', 100, debit, inCategory('Comisiones'));
   // Takes Ocio over its budget.
-  await movement('2027-01-18', 'expense', 'Teatro Uno', 1500, second, inCategory('Ocio'));
-  await movement('2027-01-19', 'expense', 'Comida Uno', 1000, cash, inCategory('Comida'));
+  await movement('2027-01-18', '19:30', 'expense', 'Teatro Uno', 1500, second, inCategory('Ocio'));
+  await movement('2027-01-19', '13:10', 'expense', 'Comida Uno', 1000, cash, inCategory('Comida'));
 }

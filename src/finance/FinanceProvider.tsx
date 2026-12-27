@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import { useLeave } from '@/auth/useLeave';
-import { createFinanceApi, type DataClient, type FinanceApi } from '@/finance/api';
+import { createFinanceApi, type DataClient, type FinanceApi, type FinanceReader } from '@/finance/api';
 import {
   errorMessage,
   LOAD_FAILED,
@@ -38,8 +38,8 @@ type Data = {
 type State =
   | { status: 'loading' }
   | { status: 'failed' }
-  /** `notice` says why what is shown may be old; empty when it is not. */
-  | { status: 'ready'; data: Data; notice: string };
+  /** `notice` says why what is shown may be old; empty when it is not. `version` grows with each new data. */
+  | { status: 'ready'; data: Data; notice: string; version: number };
 
 /** `following` means the month was the current one when chosen, so it moves with the calendar. */
 type Wanted = { month: string; following: boolean };
@@ -54,7 +54,15 @@ type Finance = Data & {
   run: (change: (api: FinanceApi) => Promise<void>) => Promise<Result>;
 };
 
-const FinanceContext = createContext<(Finance & { notice: string }) | null>(null);
+/** For reads that are not part of the data every screen has. */
+type Source = {
+  /** Changes with every successful read of the data: what was read besides it may be old. */
+  version: number;
+  /** Asks the database, only if it would be as this account. */
+  ask: <T>(question: (api: FinanceReader) => Promise<T>) => Promise<T>;
+};
+
+const FinanceContext = createContext<(Finance & Source & { notice: string }) | null>(null);
 
 function useProvided() {
   const value = useContext(FinanceContext);
@@ -64,6 +72,9 @@ function useProvided() {
 
 /** The data of the account. Only reachable once it has been read. */
 export const useFinance = (): Finance => useProvided();
+
+/** What `useRead` is made of. */
+export const useReadSource = (): Source => useProvided();
 
 /** What to tell the user when the data is stale. */
 export const useStaleNotice = () => useProvided().notice;
@@ -98,6 +109,17 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   // Signing out or changing account takes this down, and with it whatever its sheets showed.
   useLayoutEffect(() => dropSheets, []);
 
+  /** Every read goes through here, so none is sent in the name of another account. */
+  const ask = useCallback(
+    async <T,>(question: (api: FinanceReader) => Promise<T>): Promise<T> => {
+      // Without a usable session the request would go out as nobody. Offline, asking for the
+      // session can take as long as the client keeps trying to refresh it.
+      if (!navigator.onLine || !(await signedIn())) throw { code: '', message: 'Failed to fetch' };
+      return question(api);
+    },
+    [api, signedIn],
+  );
+
   /**
    * Reads everything for the wanted month, so the month and its numbers change together.
    * It never writes: opening the app must leave the account as it was.
@@ -109,10 +131,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
       const own = ++sequence.current;
       const asked = wanted.current;
 
-      async function fetchAll(): Promise<Data> {
-        // Without a usable session the request would go out as nobody. Offline, asking for the
-        // session can take as long as the client keeps trying to refresh it.
-        if (!navigator.onLine || !(await signedIn())) throw { code: '', message: 'Failed to fetch' };
+      const fetchAll = async (api: FinanceReader): Promise<Data> => {
         const [summary, categories, accounts, balances, firstRateMonth, nextRateMonth] = await Promise.all([
           api.summary(asked.month),
           api.categories(),
@@ -122,14 +141,14 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
           api.nextRateMonth(asked.month),
         ]);
         return { month: asked.month, summary, categories, accounts, balances, firstRateMonth, nextRateMonth };
-      }
+      };
 
-      const outcome: Promise<{ error?: unknown }> = fetchAll().then(
+      const outcome: Promise<{ error?: unknown }> = ask(fetchAll).then(
         (data) => {
           if (own !== sequence.current) return latest.current;
           shown.current = asked;
           unread.current = false;
-          setState({ status: 'ready', data, notice: '' });
+          setState({ status: 'ready', data, notice: '', version: own });
           return {};
         },
         (error: unknown) => {
@@ -146,7 +165,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
       latest.current = outcome;
       return outcome;
     },
-    [api, signedIn],
+    [ask],
   );
 
   const reload = useCallback(async () => {
@@ -251,13 +270,15 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
             status: state.status,
             stale: state.notice !== '',
             notice: state.notice,
+            version: state.version,
+            ask,
             setMonth,
             reload,
             run,
           }
         : null,
     // `day` is not handed out: it is here so that the screens count the days again.
-    [state, day, setMonth, reload, run],
+    [state, day, ask, setMonth, reload, run],
   );
 
   if (value) return <FinanceContext value={value}>{children}</FinanceContext>;

@@ -49,5 +49,54 @@ export type AccountInput = Omit<Account, 'id' | 'archived' | 'limitDop' | 'limit
   limitUsd: string | null;
 };
 
+export type MovementType = 'expense' | 'refund' | 'debt_payment';
+
+/** One movement of a category, as listed. */
+export type CategoryMovement = {
+  id: string;
+  occurredOn: string;
+  /** Null when the time is not known. */
+  occurredAt: string | null;
+  type: MovementType;
+  merchant: string;
+  amount: number;
+  currency: Currency;
+  /** The rate its dollars were converted with. */
+  usdRate: number | null;
+  /** Null without a rate. */
+  pesos: number | null;
+  ownPercent: number;
+  /** What it adds to the spending of the category: negative for a refund, null without a rate. */
+  ownPesos: number | null;
+  accountId: string | null;
+  /** Listed, but it does not count. */
+  held: boolean;
+  source: 'manual' | 'email' | 'fixed';
+  estimated: boolean;
+  note: string;
+};
+
+export type MonthComparison = {
+  month: string;
+  previous: string;
+  /** The day the month in progress has reached; null for any other month. */
+  throughDay: number | null;
+  currentTotal: number;
+  /** Up to the same day as the month in progress. */
+  previousTotal: number;
+  previousFullTotal: number;
+  missingRate: boolean;
+  categories: { id: string | null; name: string; icon: string; archived: boolean; current: number; previous: number }[];
+};
+
+export type MonthTop = {
+  totalPositive: number;
+  /** The sum of the categories where refunds were more than the spending: zero or less. */
+  refunds: number;
+  others: number;
+  othersCount: number;
+  top: { id: string | null; name: string; icon: string; spent: number }[];
+};
+
 /** How a change or a read asked for by the user ended. */
 export type Result = { ok: true } | { ok: false; message: string };

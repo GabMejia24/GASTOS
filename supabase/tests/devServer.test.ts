@@ -101,6 +101,31 @@ it('answers the summary of the demo month', async () => {
     expect(movements.some((m) => m.currency === 'USD')).toBe(true);
     expect(movements.some((m) => m.own_percent < 100)).toBe(true);
 
+    // Enough detail to try the category screen.
+    const food = (await client.from('fin_categories').select('id').eq('name', 'Comida').single()).data!.id as string;
+    const listed = await client.rpc('fin_category_movements', { p_month: '2027-01-01', p_category: food });
+    const days = (listed.data as { occurred_on: string }[]).map((m) => m.occurred_on);
+    expect(days.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(days).size).toBeGreaterThanOrEqual(4);
+    expect(new Set(days).size).toBeLessThan(days.length);
+
+    const detail = await client.from('fin_movements').select('currency, usd_rate, occurred_at, merchant, account_id, note');
+    const detailed = detail.data as {
+      currency: string;
+      usd_rate: number | null;
+      occurred_at: string | null;
+      merchant: string;
+      account_id: string | null;
+      note: string;
+    }[];
+    expect(detailed.some((m) => m.currency === 'USD' && m.usd_rate !== null)).toBe(true);
+    expect(detailed.some((m) => m.currency === 'USD' && m.usd_rate === null)).toBe(true);
+    expect(detailed.filter((m) => m.occurred_at === null).length).toBeGreaterThan(0);
+    expect(detailed.filter((m) => m.occurred_at !== null).length).toBeGreaterThan(detailed.length / 2);
+    expect(detailed.every((m) => m.merchant && m.account_id)).toBe(true);
+    expect(detailed.filter((m) => m.note).length).toBeGreaterThan(1);
+    expect((await summary('2026-12-01')).spent).toBe(16000);
+
     // Every account has a balance, moved by what came after it was written.
     const written = (await client.from('fin_balances').select('account_id, currency, amount')).data as {
       account_id: string;

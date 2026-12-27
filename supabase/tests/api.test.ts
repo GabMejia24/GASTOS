@@ -84,6 +84,66 @@ it('reads what the seed wrote', async () => {
   });
 });
 
+it('reads the movements of a category, the comparison and the top', async () => {
+  const summary = await api.summary(MONTH);
+  const food = named(await api.categories(), 'Comida');
+  const movements = await api.categoryMovements(MONTH, food.id);
+  expect(movements[0]).toEqual({
+    id: expect.any(String),
+    occurredOn: '2027-01-19',
+    occurredAt: expect.any(String),
+    type: 'expense',
+    merchant: expect.any(String),
+    amount: expect.any(Number),
+    currency: 'DOP',
+    usdRate: null,
+    pesos: expect.any(Number),
+    ownPercent: 100,
+    ownPesos: expect.any(Number),
+    accountId: expect.any(String),
+    held: false,
+    source: 'manual',
+    estimated: false,
+    note: expect.any(String),
+  });
+  expect(movements.reduce((sum, m) => sum + m.ownPesos!, 0)).toBe(summary.categories[0]!.spent);
+  expect((await api.categoryMovements(MONTH, null)).length).toBeGreaterThan(0);
+  await expect(api.categoryMovements(MONTH, '00000000-0000-4000-8000-000000000000')).rejects.toMatchObject({
+    message: 'not_found',
+  });
+
+  const comparison = await api.comparison(MONTH);
+  expect(comparison).toEqual({
+    month: MONTH,
+    previous: '2026-12-01',
+    throughDay: 20,
+    currentTotal: summary.spent,
+    previousTotal: expect.any(Number),
+    previousFullTotal: 16000,
+    missingRate: false,
+    categories: expect.any(Array),
+  });
+  expect(comparison.categories[0]).toEqual({
+    id: food.id,
+    name: 'Comida',
+    icon: 'cubiertos',
+    archived: false,
+    current: summary.categories[0]!.spent,
+    previous: 8000,
+  });
+
+  const top = await api.top(MONTH, 3);
+  expect(top).toEqual({
+    totalPositive: summary.spent,
+    refunds: 0,
+    others: expect.any(Number),
+    othersCount: expect.any(Number),
+    top: expect.any(Array),
+  });
+  expect(top.top).toHaveLength(3);
+  expect(top.top[0]).toEqual({ id: food.id, name: 'Comida', icon: 'cubiertos', spent: 6000 });
+});
+
 it('saves and archives a category', async () => {
   await api.saveCategory({ id: null, name: 'Mascotas', icon: 'corazon' });
   const { id } = named(await api.categories(), 'Mascotas');

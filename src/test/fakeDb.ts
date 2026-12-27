@@ -1,4 +1,5 @@
 import type { DataClient } from '@/finance/api';
+import { addMonths, currentDay, currentMonth } from '@/finance/months';
 
 /**
  * In-memory stand-in for the database: only the queries and functions the app uses, and
@@ -23,6 +24,11 @@ export type Seed = {
   rates?: Record<string, number>;
   held?: number;
   missingRate?: boolean;
+  /**
+   * Rows of fin_movements, later ones written later. Only the three detail reads look at them:
+   * the summary and the balances are what `spent` and `balances` say.
+   */
+  movements?: Row[];
 };
 
 export const CONNECTION_ERROR: DbError = { code: '', message: 'TypeError: Failed to fetch' };
@@ -52,6 +58,7 @@ export function createFakeDb(seed: Seed = {}) {
   tables.fin_rates = rates;
   const balances: Row[] = [...(seed.balances ?? [])];
   let ids = 0;
+  const movements: Row[] = [...(seed.movements ?? [])];
 
   /** Every query and function call, in the order they were sent. */
   const calls: { name: string; args?: Row }[] = [];
@@ -68,7 +75,11 @@ export function createFakeDb(seed: Seed = {}) {
       reply = { data: null, error: failure.error };
     } else {
       // Worked out when asked, so a held answer is as old as its request.
-      reply = { data: structuredClone(work() ?? null), error: null };
+      try {
+        reply = { data: structuredClone(work() ?? null), error: null };
+      } catch (error) {
+        reply = { data: null, error: error as DbError };
+      }
     }
     const held = holds.get(name);
     if (!held) return Promise.resolve(reply);
@@ -147,11 +158,153 @@ export function createFakeDb(seed: Seed = {}) {
     };
   }
 
+  const cents = (value: number) => Math.round(value * 100) / 100;
+  const total = <T>(list: T[], of: (item: T) => number) => cents(list.reduce((sum, item) => sum + of(item), 0));
+  const order = (a: number | string, b: number | string) => (a < b ? -1 : a > b ? 1 : 0);
+
+  /** A movement with what the database works out about it. */
+  function worked(row: Row) {
+    const m: Row = {
+      occurred_at: null,
+      merchant: '',
+      currency: 'DOP',
+      usd_rate: null,
+      category_id: null,
+      own_percent: 100,
+      account_id: null,
+      status: 'counted',
+      source: 'manual',
+      estimated: false,
+      note: '',
+      ...row,
+    };
+    const month = `${String(m.occurred_on).slice(0, 7)}-01`;
+    const first = [...rates].sort((a, b) => order(a.month, b.month))[0];
+    const usd = m.currency === 'USD';
+    const rate = usd ? ((m.usd_rate as number | null) ?? (latest(rates, month) ?? first)?.rate ?? null) : null;
+    const amount = m.amount as number;
+    const pesos = usd ? (rate === null ? null : cents(amount * rate)) : amount;
+    const own = pesos === null ? null : cents((pesos * (m.own_percent as number)) / 100) * (m.type === 'refund' ? -1 : 1);
+    const debts = m.type === 'debt_payment' && m.category_id === null;
+    const category = (debts ? tables.fin_categories!.find((c) => c.role === 'debts')?.id : m.category_id) ?? null;
+    return { m, month, rate, pesos, own, category: category as string | null };
+  }
+
+  const spendingMovements = () =>
+    movements.map(worked).filter(({ m }) => ['expense', 'refund', 'debt_payment'].includes(m.type as string));
+
+  /** What each category spent from `from` to the day before `until`. */
+  function spending(from: string, until: string) {
+    const counted = spendingMovements().filter(
+      ({ m }) => m.status === 'counted' && (m.occurred_on as string) >= from && (m.occurred_on as string) < until,
+    );
+    return [...new Set(counted.map((x) => x.category))].map((id) => {
+      const own = counted.filter((x) => x.category === id);
+      const c = tables.fin_categories!.find((row) => row.id === id);
+      return {
+        id,
+        name: (c?.name ?? 'Sin categoría') as string,
+        icon: (c?.icon ?? 'estrella') as string,
+        archived: c !== undefined && c.archived_at !== null,
+        // What has none goes last.
+        position: (c?.position ?? Infinity) as number,
+        spent: total(own, (x) => x.own ?? 0),
+        missingRate: own.some((x) => x.own === null),
+      };
+    });
+  }
+
+  function categoryMovements(month: string, category: string | null) {
+    if (category !== null && !tables.fin_categories!.some((c) => c.id === category)) {
+      throw { code: 'P0001', message: 'not_found' };
+    }
+    return (
+      spendingMovements()
+        .filter((x) => x.month === month && x.category === category && x.m.status !== 'discarded')
+        // The last written first, among those of the same moment.
+        .reverse()
+        .sort((a, b) => {
+          const time = (x: typeof a) => (x.m.occurred_at ? Date.parse(x.m.occurred_at as string) : -Infinity);
+          return order(b.m.occurred_on as string, a.m.occurred_on as string) || order(time(b), time(a));
+        })
+        .map(({ m, rate, pesos, own }) => ({
+          id: m.id,
+          occurred_on: m.occurred_on,
+          occurred_at: m.occurred_at,
+          type: m.type,
+          merchant: m.merchant,
+          amount: m.amount,
+          currency: m.currency,
+          usd_rate: rate,
+          pesos,
+          own_percent: m.own_percent,
+          own_pesos: own,
+          account_id: m.account_id,
+          status: m.status,
+          source: m.source,
+          estimated: m.estimated,
+          note: m.note,
+        }))
+    );
+  }
+
+  function comparison(month: string) {
+    const previous = addMonths(month, -1);
+    let until = month;
+    let through: number | null = null;
+    if (month === currentMonth()) {
+      through = Number(currentDay().slice(8));
+      const lastDay = Number(new Date(Date.parse(addMonths(month, 1)) - 86_400_000).toISOString().slice(8, 10));
+      const next = `${previous.slice(0, 8)}${String(through + 1).padStart(2, '0')}`;
+      // On the last day of the month the previous one counts whole; so does a shorter one.
+      if (through !== lastDay && next < month) until = next;
+    }
+    const now = spending(month, addMonths(month, 1));
+    const before = spending(previous, until);
+    const categories = [...now, ...before.filter((b) => !now.some((n) => n.id === b.id))]
+      .sort((a, b) => order(a.position, b.position))
+      .map(({ id, name, icon, archived }) => ({
+        id,
+        name,
+        icon,
+        archived,
+        current: now.find((c) => c.id === id)?.spent ?? 0,
+        previous: before.find((c) => c.id === id)?.spent ?? 0,
+      }));
+    return {
+      month,
+      previous,
+      through_day: through,
+      current_total: total(categories, (c) => c.current),
+      previous_total: total(categories, (c) => c.previous),
+      previous_full_total: total(spending(previous, month), (c) => c.spent),
+      missing_rate: [...now, ...before].some((c) => c.missingRate),
+      categories: categories.filter((c) => c.current !== 0 || c.previous !== 0),
+    };
+  }
+
+  function top(month: string, count: number) {
+    const all = spending(month, addMonths(month, 1));
+    const ranked = all
+      .filter((c) => c.spent > 0)
+      .sort((a, b) => b.spent - a.spent || order(a.position, b.position));
+    return {
+      total_positive: total(ranked, (c) => c.spent),
+      refunds: total(all.filter((c) => c.spent < 0), (c) => c.spent),
+      others: total(ranked.slice(count), (c) => c.spent),
+      others_count: ranked.slice(count).length,
+      top: ranked.slice(0, count).map(({ id, name, icon, spent }) => ({ id, name, icon, spent })),
+    };
+  }
+
   const find = (table: string, id: unknown) => tables[table]!.find((row) => row.id === id)!;
 
   const functions: Record<string, (args: Row) => unknown> = {
     fin_start: () => null,
     fin_month_summary: ({ p_month }) => summary(p_month as string),
+    fin_category_movements: ({ p_month, p_category }) => categoryMovements(p_month as string, p_category as string | null),
+    fin_month_comparison: ({ p_month }) => comparison(p_month as string),
+    fin_month_top: ({ p_month, p_top }) => top(p_month as string, p_top as number),
     // Without a dollar line its balance is not returned.
     fin_account_balances: () =>
       balances.filter((b) => b.currency === 'DOP' || find('fin_accounts', b.account_id).has_usd_line),
@@ -222,6 +375,8 @@ export function createFakeDb(seed: Seed = {}) {
   return {
     client: { from, rpc } as unknown as DataClient,
     calls,
+    /** The list the detail reads look at: a test may add to it. */
+    movements,
     /** The names of the calls, from `start` on. */
     names: (start = 0) => calls.slice(start).map((call) => call.name),
     /** The next `times` calls of this table or function answer with an error. */

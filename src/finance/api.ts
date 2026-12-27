@@ -6,16 +6,19 @@ import type {
   Balance,
   Category,
   CategoryMonth,
+  CategoryMovement,
   Currency,
+  MonthComparison,
   MonthSummary,
+  MonthTop,
 } from '@/finance/types';
 
 export type DataClient = Pick<SupabaseClient, 'from' | 'rpc'>;
 
 export type ApiError = { code: string; message: string };
 
-export interface FinanceApi {
-  start(): Promise<void>;
+/** The calls that change nothing. */
+export interface FinanceReader {
   categories(): Promise<Category[]>;
   accounts(): Promise<Account[]>;
   balances(): Promise<Balance[]>;
@@ -24,6 +27,15 @@ export interface FinanceApi {
   firstRateMonth(): Promise<string | null>;
   /** The earliest month after `month` with a rate written, or null without any. */
   nextRateMonth(month: string): Promise<string | null>;
+  /** The movements of a month that make up a category, newest first; null gathers what has none. */
+  categoryMovements(month: string, categoryId: string | null): Promise<CategoryMovement[]>;
+  comparison(month: string): Promise<MonthComparison>;
+  /** The `count` categories where most was spent, from 1 to 20. */
+  top(month: string, count: number): Promise<MonthTop>;
+}
+
+export interface FinanceApi extends FinanceReader {
+  start(): Promise<void>;
   saveCategory(c: { id: string | null; name: string; icon: string }): Promise<void>;
   archiveCategory(id: string, archived: boolean): Promise<void>;
   saveAccount(a: AccountInput): Promise<void>;
@@ -54,6 +66,26 @@ type SummaryRow = Omit<MonthSummary, 'usdRate' | 'missingRate' | 'categories'> &
   missing_rate: boolean;
   categories: CategoryMonth[];
 };
+
+/** The keys the database names as the app does. */
+type SameKeys = 'id' | 'type' | 'merchant' | 'amount' | 'currency' | 'pesos' | 'source' | 'estimated' | 'note';
+type MovementRow = Pick<CategoryMovement, SameKeys> & {
+  occurred_on: string;
+  occurred_at: string | null;
+  usd_rate: number | null;
+  own_percent: number;
+  own_pesos: number | null;
+  account_id: string | null;
+  status: 'counted' | 'held';
+};
+type ComparisonRow = Pick<MonthComparison, 'month' | 'previous' | 'categories'> & {
+  through_day: number | null;
+  current_total: number;
+  previous_total: number;
+  previous_full_total: number;
+  missing_rate: boolean;
+};
+type TopRow = Pick<MonthTop, 'refunds' | 'others' | 'top'> & { total_positive: number; others_count: number };
 
 const ACCOUNT_COLUMNS =
   'id, name, bank, kind, has_usd_line, limit_dop, limit_usd, closing_day, payment_day, note, archived_at';
@@ -132,6 +164,45 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
 
     firstRateMonth: () => earliest(rateMonths()),
     nextRateMonth: (month) => earliest(rateMonths().gt('month', month)),
+
+    async categoryMovements(month, categoryId) {
+      const found = await rows<MovementRow>(
+        client.rpc('fin_category_movements', { p_month: month, p_category: categoryId }),
+      );
+      return found.map(
+        ({ occurred_on, occurred_at, usd_rate, own_percent, own_pesos, account_id, status, ...movement }) => ({
+          ...movement,
+          occurredOn: occurred_on,
+          occurredAt: occurred_at,
+          usdRate: usd_rate,
+          ownPercent: own_percent,
+          ownPesos: own_pesos,
+          accountId: account_id,
+          held: status === 'held',
+        }),
+      );
+    },
+
+    async comparison(month) {
+      const { through_day, current_total, previous_total, previous_full_total, missing_rate, ...rest } = (await send(
+        client.rpc('fin_month_comparison', { p_month: month }),
+      )) as ComparisonRow;
+      return {
+        ...rest,
+        throughDay: through_day,
+        currentTotal: current_total,
+        previousTotal: previous_total,
+        previousFullTotal: previous_full_total,
+        missingRate: missing_rate,
+      };
+    },
+
+    async top(month, count) {
+      const { total_positive, others_count, ...rest } = (await send(
+        client.rpc('fin_month_top', { p_month: month, p_top: count }),
+      )) as TopRow;
+      return { ...rest, totalPositive: total_positive, othersCount: others_count };
+    },
 
     saveCategory: ({ id, name, icon }) => call('fin_save_category', { p_id: id, p_name: name, p_icon: icon }),
     archiveCategory: (id, archived) => call('fin_archive_category', { p_id: id, p_archived: archived }),
