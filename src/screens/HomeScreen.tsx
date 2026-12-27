@@ -1,17 +1,14 @@
-import { useState } from 'react';
 import { Link } from 'react-router';
+import { BudgetBar } from '@/finance/BudgetBar';
 import { useFinance } from '@/finance/FinanceProvider';
 import { formatMoney } from '@/finance/money';
 import { MonthNav } from '@/finance/MonthNav';
 import { daysLeft } from '@/finance/months';
-import { BudgetSheet } from '@/finance/sheets/BudgetSheet';
 import type { CategoryMonth, MonthSummary } from '@/finance/types';
 import { Start } from '@/finance/Start';
 import { Screen } from '@/screens/Screen';
 import { iconName } from '@/ui/iconName';
 import { Icon } from '@/ui/icons';
-
-type Editing = { category: CategoryMonth & { id: string }; month: string };
 
 export function HomeScreen() {
   const { categories } = useFinance();
@@ -21,7 +18,6 @@ export function HomeScreen() {
 
 function Month() {
   const { month, summary } = useFinance();
-  const [editing, setEditing] = useState<Editing | null>(null);
   const { held, missingRate } = summary;
 
   return (
@@ -45,12 +41,11 @@ function Month() {
         <ul className="budgets">
           {summary.categories.map((category) => (
             <li key={category.id ?? 'none'}>
-              <Budget category={category} onEdit={(chosen) => setEditing({ category: chosen, month })} />
+              <Budget category={category} />
             </li>
           ))}
         </ul>
       )}
-      {editing && <BudgetSheet {...editing} onClose={() => setEditing(null)} />}
     </>
   );
 }
@@ -83,7 +78,7 @@ function Figure({ month, summary }: { month: string; summary: MonthSummary }) {
   );
 }
 
-function Budget({ category, onEdit }: { category: CategoryMonth; onEdit: (category: Editing['category']) => void }) {
+function Budget({ category }: { category: CategoryMonth }) {
   const { id, name, icon, archived, budget, spent } = category;
   const spentText = formatMoney(spent);
   const budgetText = budget > 0 ? formatMoney(budget) : '';
@@ -110,27 +105,22 @@ function Budget({ category, onEdit }: { category: CategoryMonth; onEdit: (catego
           )}
           {without && ' · sin presupuesto'}
         </span>
-        {budgetText && (
-          <span className="bar" aria-hidden="true">
-            <span style={{ width: `${Math.min(100, Math.max(0, (spent / budget) * 100))}%` }} />
-          </span>
-        )}
+        {budgetText && <BudgetBar spent={spent} budget={budget} />}
         {excess && <span className="excess">{excess.charAt(0).toUpperCase() + excess.slice(1)}</span>}
       </span>
     </>
   );
 
-  if (id === null || archived) return <div className="budget">{content}</div>;
-
   const label = [
     `${name}: ${spentText}`,
-    budgetText ? ` de ${budgetText}` : ', sin presupuesto',
+    budgetText ? ` de ${budgetText}` : without ? ', sin presupuesto' : '',
     excess && `, ${excess}`,
+    archived ? ', archivada' : '',
   ].join('');
 
   return (
-    <button className="budget" type="button" aria-label={label} onClick={() => onEdit({ ...category, id })}>
+    <Link className="budget" to={`/categoria/${id ?? 'sin-categoria'}`} aria-label={label}>
       {content}
-    </button>
+    </Link>
   );
 }

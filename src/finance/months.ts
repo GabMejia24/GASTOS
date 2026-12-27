@@ -40,6 +40,24 @@ export function msToNextDay(now = new Date()): number {
   return 86_400_000 - passed;
 }
 
+const WEEKDAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+/** A 'YYYY-MM-DD' as 'Lunes 18 de enero'. It is a date of the calendar: no time zone moves it. */
+export function dayName(date: string): string {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  const weekday = WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+  return `${weekday} ${day} de ${NAMES[month - 1]!.toLowerCase()}`;
+}
+
+export const fullDate = (date: string): string => `${dayName(date)} de ${date.slice(0, 4)}`;
+
+/** An instant as '3:45 p. m.' in Santo Domingo; its parts never go to separate lines. */
+export function timeOf(instant: string): string {
+  const parts = Object.fromEntries(clock.formatToParts(new Date(instant)).map((p) => [p.type, Number(p.value)]));
+  const minute = String(parts.minute).padStart(2, '0');
+  return `${parts.hour! % 12 || 12}:${minute}\u00a0${parts.hour! < 12 ? 'a' : 'p'}.\u00a0m.`;
+}
+
 const split = (month: string) => ({ year: Number(month.slice(0, 4)), index: Number(month.slice(5, 7)) - 1 });
 
 export const currentMonth = (now = new Date()): string => partsOf(now).month;

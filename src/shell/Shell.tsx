@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { NavLink, Outlet, useLocation, useNavigationType } from 'react-router';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import { Link, Outlet, useLocation, useNavigationType } from 'react-router';
 import { useAuth } from '@/auth/AuthProvider';
 import { BAD_LINK, NOT_CHANGED } from '@/auth/messages';
 import { useFinance, useStaleNotice } from '@/finance/FinanceProvider';
@@ -11,19 +11,40 @@ const SECTIONS: { to: string; label: string; icon: IconName }[] = [
   { to: '/ajustes', label: 'Ajustes', icon: 'navAjustes' },
 ];
 
-/** After following a link, starts the new screen at the top with focus on its heading. */
+/**
+ * After following a link, starts the new screen at the top with focus on its heading. Coming
+ * back to Inicio from a category, by whatever way, is returning: to where the list was, with
+ * focus on the category.
+ */
 function useScreenStart() {
   const { pathname } = useLocation();
   const type = useNavigationType();
   const previous = useRef(pathname);
+  /** How far down Inicio was. */
+  const homeScroll = useRef(0);
+
+  // A layout effect, so it stops listening before a shorter screen moves the scroll.
+  useLayoutEffect(() => {
+    if (pathname !== '/') return;
+    const keep = () => (homeScroll.current = window.scrollY);
+    window.addEventListener('scroll', keep);
+    return () => window.removeEventListener('scroll', keep);
+  }, [pathname]);
 
   useEffect(() => {
-    if (previous.current === pathname) return;
+    const left = previous.current;
+    if (left === pathname) return;
     previous.current = pathname;
-    // Going back or forward keeps the browser's own position.
-    if (type !== 'PUSH') return;
-    window.scrollTo(0, 0);
-    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true });
+    const back = pathname === '/' && left.startsWith('/categoria/');
+    // Otherwise going back or forward keeps the browser's own position.
+    if (back || type === 'PUSH') {
+      window.scrollTo(0, back ? homeScroll.current : 0);
+      const row = back
+        ? [...document.querySelectorAll<HTMLElement>('main a')].find((a) => a.getAttribute('href')?.endsWith(left))
+        : undefined;
+      (row ?? document.querySelector<HTMLElement>('main h1'))?.focus({ preventScroll: true });
+    }
+    if (pathname === '/') homeScroll.current = window.scrollY;
   }, [pathname, type]);
 }
 
@@ -36,14 +57,20 @@ export function Shell() {
   // A new section fades in.
   const section = useLocation().pathname.split('/')[1];
 
+  /** A category is part of Inicio, so Inicio stays marked, though it is not the page. */
+  function current(to: string) {
+    if (to === `/${section}`) return 'page';
+    return to === '/' && section === 'categoria' ? 'true' : undefined;
+  }
+
   return (
     <div className="shell">
       <nav className="nav">
         {SECTIONS.map(({ to, label, icon }) => (
-          <NavLink key={to} to={to} end={to === '/'}>
+          <Link key={to} to={to} aria-current={current(to)}>
             <Icon name={icon} />
             {label}
-          </NavLink>
+          </Link>
         ))}
       </nav>
       <main className="screen">

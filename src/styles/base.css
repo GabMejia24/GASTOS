@@ -362,7 +362,7 @@ h1:focus-visible {
   outline-offset: -2px;
 }
 
-.nav a[aria-current='page'] {
+.nav a[aria-current] {
   color: var(--link);
   font-weight: 650;
 }
@@ -387,7 +387,7 @@ h1:focus-visible {
     transform var(--motion) var(--ease);
 }
 
-.nav a[aria-current='page']::before {
+.nav a[aria-current]::before {
   opacity: 1;
   transform: none;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentDay, msToNextDay, addMonths, currentMonth, daysLeft, monthName } from '@/finance/months';
+import { currentDay, msToNextDay, addMonths, currentMonth, daysLeft, monthName , dayName, fullDate, timeOf } from '@/finance/months';
 
 const at = (text: string) => new Date(text);
 
@@ -48,4 +48,21 @@ describe('the day in Santo Domingo', () => {
     ['2027-02-01T00:00:00-04:00', 86_400_000],
     ['2027-03-10T12:30:15-04:00', 41_385_000],
   ])('from %s the next one is %d ms away', (now, ms) => expect(msToNextDay(new Date(now))).toBe(ms));
+});
+
+describe('the date and time of a movement', () => {
+  it('names a plain date without moving it to another day', () => {
+    expect(dayName('2027-01-18')).toBe('Lunes 18 de enero');
+    expect(dayName('2027-01-01')).toBe('Viernes 1 de enero');
+    expect(fullDate('2026-12-31')).toBe('Jueves 31 de diciembre de 2026');
+  });
+
+  it.each([
+    ['2027-01-18T19:45:00+00:00', '3:45 p. m.'],
+    ['2027-01-18T04:05:00+00:00', '12:05 a. m.'],
+    ['2027-01-18T12:00:00-04:00', '12:00 p. m.'],
+    ['2027-01-18T03:59:00+00:00', '11:59 p. m.'],
+  ])('shows %s as the time of Santo Domingo', (instant, shown) => {
+    expect(timeOf(instant).replaceAll('\u00a0', ' ')).toBe(shown);
+  });
 });

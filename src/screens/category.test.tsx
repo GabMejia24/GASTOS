@@ -1,0 +1,393 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
+import { createFakeAuth, session } from '@/test/fakeAuth';
+import { createFakeDb, type Row, type Seed } from '@/test/fakeDb';
+
+const config = { ok: true, url: 'https://example.supabase.co', key: 'test-key' } as const;
+const JANUARY = '2027-01-01';
+const DECEMBER = '2026-12-01';
+
+const CATEGORIES = [
+  { id: 'food', name: 'Comida', icon: 'cubiertos' },
+  { id: 'ride', name: 'Transporte', icon: 'maletin' },
+  { id: 'old', name: 'Antigua', icon: 'caja', archived_at: '2027-01-02T00:00:00Z' },
+];
+const ACCOUNTS = [
+  { id: 'visa', name: 'Visa de prueba', bank: 'Banco Ejemplo', kind: 'credit' },
+  { id: 'closed', name: 'Cuenta vieja', archived_at: '2027-01-02T00:00:00Z' },
+];
+const ENDINGS = [
+  { account_id: 'visa', ending: '1111' },
+  { account_id: 'visa', ending: '2222' },
+];
+
+const row = (id: string, extra: Row = {}): Row => ({
+  id,
+  type: 'expense',
+  amount: 100,
+  occurred_on: '2027-01-18',
+  category_id: 'food',
+  merchant: id,
+  account_id: 'visa',
+  ...extra,
+});
+
+const seed = (more: Seed = {}): Seed => ({
+  categories: CATEGORIES,
+  accounts: ACCOUNTS,
+  endings: ENDINGS,
+  rates: { [JANUARY]: 60 },
+  budgets: { [`${JANUARY}|food`]: 1000 },
+  spent: { [`${JANUARY}|food`]: 550, [`${JANUARY}|old`]: 20 },
+  movements: [
+    row('Colmado Uno', { occurred_at: '2027-01-18T19:45:00+00:00' }),
+    row('Cafetería Dos', { amount: 50, occurred_on: '2027-01-17', account_id: null }),
+  ],
+  ...more,
+});
+
+async function setup(more?: Seed, { path = '/categoria/food', strict = false, prepare = (_: Db) => {} } = {}) {
+  window.history.replaceState(null, '', path);
+  const db = createFakeDb(seed(more));
+  prepare(db);
+  const auth = createFakeAuth(session, db);
+  const app = <App config={config} client={auth.client} />;
+  render(strict ? <StrictMode>{app}</StrictMode> : app);
+  await screen.findByRole('navigation');
+  return { db, user: userEvent.setup() };
+}
+type Db = ReturnType<typeof createFakeDb>;
+
+const main = () => within(screen.getByRole('main'));
+const heading = () => screen.getByRole('heading', { level: 1 });
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const movement = (merchant: string) => main().findByRole('button', { name: new RegExp(merchant) });
+const month = () => screen.getAllByRole('heading', { level: 2 })[0]!;
+const days = () => screen.getAllByRole('heading', { level: 2 }).slice(1).map((h) => h.textContent);
+const inicio = () => within(screen.getByRole('navigation')).getByRole('link', { name: 'Inicio' });
+const reads = (db: Db) => db.calls.filter((c) => c.name === 'fin_category_movements');
+/** The value beside a term of the sheet. */
+const detail = (term: string) => within(screen.getByRole('dialog')).getByText(term, { selector: 'dt' }).nextElementSibling;
+const online = () => act(async () => void window.dispatchEvent(new Event('online')));
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2027-01-20T12:00:00-04:00'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('the screen of a category', () => {
+  it('shows the total of the summary, not one added up from the list', async () => {
+    await setup();
+    await movement('Colmado Uno');
+    expect(heading()).toHaveTextContent('Comida');
+    expect(document.title).toContain('Comida');
+    expect(screen.getByText('Llevas gastado').parentElement).toHaveTextContent('RD$ 550.00');
+    expect(screen.getByText('de RD$ 1,000.00')).toBeInTheDocument();
+    const bar = document.querySelector('.bar')!;
+    expect(bar).toHaveAttribute('aria-hidden', 'true');
+    expect(bar.querySelector<HTMLElement>('span')!.style.width).toBe('55%');
+  });
+
+  it('says by how much the budget was exceeded', async () => {
+    await setup({ spent: { [`${JANUARY}|food`]: 1040 } });
+    expect(screen.getByText('Te pasaste por RD$ 40.00')).toBeInTheDocument();
+  });
+
+  it('keeps Inicio marked in the menu and links back to it', async () => {
+    const { user } = await setup();
+    expect(inicio()).toHaveAttribute('aria-current', 'true');
+    await user.click(main().getByRole('link', { name: 'Inicio' }));
+    expect(window.location.pathname).toBe('/');
+    expect(inicio()).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('groups the list by day, newest first, with account and time', async () => {
+    await setup();
+    const first = await movement('Colmado Uno');
+    expect(days()).toEqual(['Lunes 18 de enero', 'Domingo 17 de enero']);
+    expect(first).toHaveTextContent('Visa de prueba · 3:45 p. m.');
+    expect(first).toHaveTextContent('RD$ 100.00');
+    const second = await movement('Cafetería Dos');
+    expect(second).toHaveTextContent('Sin cuenta');
+    expect(second).not.toHaveTextContent(/[ap]\. m\./);
+  });
+
+  it('names what has no merchant or account', async () => {
+    await setup({
+      movements: [row('a', { merchant: '', account_id: 'deleted' }), row('Tres', { account_id: 'closed' })],
+    });
+    expect(await movement('Sin nombre')).toHaveTextContent('Cuenta desconocida');
+    expect(await movement('Tres')).toHaveTextContent('Cuenta vieja');
+  });
+
+  it('shows the own share in pesos, the dollars below, and refunds with their word', async () => {
+    await setup({
+      movements: [
+        row('Compartida', { amount: 400, own_percent: 25 }),
+        row('Fuera', { amount: 2, currency: 'USD' }),
+        row('Vuelta', { amount: 40, type: 'refund' }),
+      ],
+    });
+    const shared = await movement('Compartida');
+    expect(shared).toHaveTextContent('RD$ 100.00');
+    expect(shared).toHaveTextContent('Tu parte: 25 %');
+    expect(shared).not.toHaveTextContent('400.00');
+    const abroad = await movement('Fuera');
+    expect(abroad).toHaveTextContent('RD$ 120.00');
+    expect(abroad).toHaveTextContent('US$ 2.00');
+    const back = await movement('Vuelta');
+    expect(back).toHaveTextContent('−RD$ 40.00');
+    expect(back).toHaveTextContent('Devolución');
+    expect(screen.queryByText(/Sin contar/)).not.toBeInTheDocument();
+  });
+
+  it('keeps in their day those that do not count, with the reason', async () => {
+    await setup({
+      rates: {},
+      movements: [row('Retenida', { status: 'held' }), row('Sin tasa', { amount: 3, currency: 'USD' })],
+    });
+    expect(await movement('Retenida')).toHaveTextContent('Sin contar: retenido');
+    const unrated = await movement('Sin tasa');
+    expect(unrated).toHaveTextContent('US$ 3.00');
+    expect(unrated).toHaveTextContent('Sin contar: falta la tasa del dólar');
+    expect(unrated).not.toHaveTextContent('RD$');
+    expect(days()).toEqual(['Lunes 18 de enero']);
+  });
+
+  it('says when nothing was spent, also in a category out of the summary', async () => {
+    await setup({ movements: [], spent: {} }, { path: '/categoria/old' });
+    expect(await screen.findByText('Este mes no hay gastos en Antigua.')).toBeInTheDocument();
+    expect(screen.getByText('archivada')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cambiar presupuesto' })).not.toBeInTheDocument();
+  });
+
+  it('gathers what has no category, without a budget', async () => {
+    const { db } = await setup(
+      { movements: [row('Suelto', { category_id: null })], spent: { [`${JANUARY}|null`]: 100 } },
+      { path: '/categoria/sin-categoria' },
+    );
+    await movement('Suelto');
+    expect(heading()).toHaveTextContent('Sin categoría');
+    expect(reads(db)[0]!.args).toEqual({ p_month: JANUARY, p_category: null });
+    expect(screen.queryByRole('button', { name: 'Cambiar presupuesto' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/presupuesto/)).not.toBeInTheDocument();
+  });
+
+  it.each(['/categoria/nope', '/categoria/%22%5D'])('goes to Inicio from %s, replacing the entry', async (path) => {
+    const entries = window.history.length;
+    const { db } = await setup(undefined, { path });
+    // The address changes a moment before the screen does.
+    expect(await screen.findByRole('heading', { level: 1, name: 'Inicio' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
+    expect(window.history.length).toBe(entries);
+    expect(reads(db)).toHaveLength(0);
+  });
+
+  it('opens the budget sheet and gives the focus back to its button', async () => {
+    const { db, user } = await setup();
+    await movement('Colmado Uno');
+    await user.click(button('Cambiar presupuesto'));
+    const field = screen.getByLabelText('Presupuesto');
+    await user.clear(field);
+    await user.type(field, '2000');
+    await user.click(button('Guardar'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(db.calls.find((c) => c.name === 'fin_set_budget')!.args).toMatchObject({ p_category: 'food' });
+    expect(screen.getByText('de RD$ 2,000.00')).toBeInTheDocument();
+    expect(button('Cambiar presupuesto')).toHaveFocus();
+  });
+});
+
+describe('reading the list', () => {
+  it('says it is loading under a header that is already there', async () => {
+    let held!: ReturnType<Db['hold']>;
+    await setup(undefined, { prepare: (db) => (held = db.hold('fin_category_movements')) });
+    expect(heading()).toHaveTextContent('Comida');
+    expect(screen.getByText('RD$ 550.00')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando gastos');
+    expect(screen.queryByText(/no hay gastos/)).not.toBeInTheDocument();
+    await act(async () => held.stop());
+    await movement('Colmado Uno');
+    expect(screen.queryByText('Cargando gastos')).not.toBeInTheDocument();
+  });
+
+  it('says when it could not be read, and tries again', async () => {
+    const { user } = await setup(undefined, { prepare: (db) => db.fail('fin_category_movements') });
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar los gastos.');
+    await user.click(button('Volver a intentar'));
+    await movement('Colmado Uno');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Gastos' })).toHaveFocus();
+  });
+
+  it('keeps an old list, says so and tries again', async () => {
+    const { db, user } = await setup();
+    await movement('Colmado Uno');
+    db.fail('fin_category_movements');
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Esta lista puede estar desactualizada.');
+    await movement('Colmado Uno');
+    await user.click(button('Volver a intentar'));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(screen.getByRole('region', { name: 'Gastos' })).toHaveFocus();
+  });
+
+  it('shows only one notice when everything is old', async () => {
+    const { db } = await setup();
+    await movement('Colmado Uno');
+    // First the list alone is old, and then the rest too.
+    db.fail('fin_category_movements');
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByText('Esta lista puede estar desactualizada.')).toBeInTheDocument();
+    db.fail('fin_month_summary');
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByText('No se pudieron actualizar tus datos.')).toBeInTheDocument();
+    expect(screen.queryByText('Esta lista puede estar desactualizada.')).not.toBeInTheDocument();
+    await movement('Colmado Uno');
+    await online();
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  it('never shows the answer of another month, however late it comes', async () => {
+    const { db, user } = await setup({
+      movements: [row('De enero'), row('De diciembre', { occurred_on: '2026-12-09' })],
+    });
+    await movement('De enero');
+    const held = db.hold('fin_category_movements');
+    await user.click(button('Mes anterior'));
+    await waitFor(() => expect(month()).toHaveTextContent('Diciembre de 2026'));
+    expect(screen.queryByText('De enero')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando gastos');
+    await user.click(button('Mes siguiente'));
+    await waitFor(() => expect(month()).toHaveTextContent('Enero de 2027'));
+    expect(reads(db).at(-2)!.args).toMatchObject({ p_month: DECEMBER });
+
+    await act(async () => held.release(1));
+    await movement('De enero');
+    await act(async () => held.release(0));
+    expect(screen.queryByText('De diciembre')).not.toBeInTheDocument();
+  });
+
+  it('changes the month of the whole app', async () => {
+    const { user } = await setup();
+    await user.click(button('Mes anterior'));
+    await waitFor(() => expect(month()).toHaveTextContent('Diciembre de 2026'));
+    expect(await screen.findByText('Este mes no hay gastos en Comida.')).toBeInTheDocument();
+    await user.click(inicio());
+    expect(month()).toHaveTextContent('Diciembre de 2026');
+  });
+});
+
+describe('the sheet of a movement', () => {
+  it('shows every detail', async () => {
+    const { user } = await setup({
+      movements: [
+        row('Mercado de prueba con un nombre muy largo', {
+          amount: 10,
+          currency: 'USD',
+          usd_rate: 62.5,
+          own_percent: 50,
+          occurred_at: '2027-01-18T19:45:00+00:00',
+          source: 'email',
+          estimated: true,
+          note: 'Compra para la semana',
+        }),
+      ],
+    });
+    await user.click(await movement('Mercado'));
+    expect(screen.getByRole('dialog', { name: 'Mercado de prueba con un nombre muy largo' })).toBeInTheDocument();
+    expect(detail('Fecha')).toHaveTextContent('Lunes 18 de enero de 2027');
+    expect(detail('Hora')).toHaveTextContent('3:45 p. m.');
+    expect(detail('Cuenta')).toHaveTextContent('Visa de prueba');
+    expect(detail('Cuenta')).toHaveTextContent('Banco Ejemplo');
+    expect(detail('Cuenta')).toHaveTextContent('···1111 · ···2222');
+    expect(detail('Tipo')).toHaveTextContent('Gasto');
+    expect(detail('Monto original')).toHaveTextContent('US$ 10.00');
+    expect(detail('Tasa usada')).toHaveTextContent('RD$ 62.50');
+    expect(detail('Monto en pesos')).toHaveTextContent('RD$ 625.00');
+    expect(detail('Tu parte (50 %)')).toHaveTextContent('RD$ 312.50');
+    expect(detail('Origen')).toHaveTextContent('Leído del correo');
+    expect(detail('Nota')).toHaveTextContent('Compra para la semana');
+    expect(screen.getByText('Monto estimado')).toBeInTheDocument();
+  });
+
+  it('says what is not known and leaves out what does not apply', async () => {
+    const { user } = await setup({
+      movements: [row('Simple', { type: 'refund', account_id: null, status: 'held', source: 'fixed' })],
+    });
+    await user.click(await movement('Simple'));
+    expect(detail('Hora')).toHaveTextContent('Hora desconocida');
+    expect(detail('Cuenta')).toHaveTextContent('Sin cuenta');
+    expect(detail('Tipo')).toHaveTextContent('Devolución');
+    expect(detail('Monto en pesos')).toHaveTextContent('−RD$ 100.00');
+    expect(detail('Origen')).toHaveTextContent('Cobro fijo');
+    expect(detail('Sin contar')).toHaveTextContent('Retenido');
+    const sheet = within(screen.getByRole('dialog'));
+    for (const absent of [/Tasa usada/, /Tu parte/, /Nota/, /Monto estimado/]) {
+      expect(sheet.queryByText(absent)).not.toBeInTheDocument();
+    }
+  });
+
+  it('says that the rate is missing, and that it was written by hand', async () => {
+    const { user } = await setup({ rates: {}, movements: [row('Sin tasa', { currency: 'USD' })] });
+    await user.click(await movement('Sin tasa'));
+    expect(detail('Tasa usada')).toHaveTextContent('Falta la tasa del dólar');
+    expect(detail('Monto en pesos')).toHaveTextContent('Falta la tasa del dólar');
+    expect(detail('Origen')).toHaveTextContent('Anotado a mano');
+  });
+
+  it.each([false, true])('gives the focus back to its row (StrictMode: %s)', async (strict) => {
+    const { user } = await setup(undefined, { strict });
+    await user.click(await movement('Colmado Uno'));
+    expect(screen.getByRole('heading', { name: 'Colmado Uno' })).toHaveFocus();
+    await user.click(button('Cerrar'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await movement('Colmado Uno')).toHaveFocus();
+  });
+});
+
+describe('going in and out of a category', () => {
+  /** jsdom does not scroll: the position is made up, and what the app asks for is kept. */
+  function scrolling() {
+    let y = 0;
+    vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);
+    const asked = vi.spyOn(window, 'scrollTo').mockImplementation(((_: number, top: number) => {
+      y = top;
+    }) as typeof window.scrollTo);
+    return {
+      asked,
+      to(top: number) {
+        y = top;
+        fireEvent.scroll(window);
+      },
+    };
+  }
+
+  it.each([
+    ['the link', async (user: ReturnType<typeof userEvent.setup>) => user.click(main().getByRole('link', { name: 'Inicio' }))],
+    ['the menu', async (user: ReturnType<typeof userEvent.setup>) => user.click(inicio())],
+    ['the Back button', async () => act(async () => window.history.back())],
+  ])('starts at the top, and returns by %s to where Inicio was', async (_, back) => {
+    const scroll = scrolling();
+    const { user } = await setup(undefined, { path: '/' });
+    scroll.to(640);
+    await user.click(main().getByRole('link', { name: /^Comida/ }));
+    expect(window.location.pathname).toBe('/categoria/food');
+    expect(scroll.asked).toHaveBeenLastCalledWith(0, 0);
+    expect(heading()).toHaveFocus();
+    // Moving inside the category says nothing about Inicio.
+    scroll.to(90);
+
+    await back(user);
+    await waitFor(() => expect(heading()).toHaveTextContent('Inicio'));
+    expect(scroll.asked).toHaveBeenLastCalledWith(0, 640);
+    expect(main().getByRole('link', { name: /^Comida/ })).toHaveFocus();
+  });
+});

@@ -5,6 +5,8 @@ export const LOAD_FAILED = 'No se pudieron cargar tus datos.';
 export const MONTH_FAILED = 'No se pudo cargar ese mes. Inténtalo de nuevo.';
 export const REFRESH_FAILED = 'No se pudieron actualizar tus datos.';
 export const SAVED_NOT_REFRESHED = 'Guardado, pero no se pudieron actualizar los números.';
+export const LIST_FAILED = 'No se pudieron cargar los gastos.';
+export const LIST_STALE = 'Esta lista puede estar desactualizada.';
 const UNKNOWN_OUTCOME = 'No sabemos si se guardó. Revisa la pantalla antes de repetirlo.';
 const REFUSED = 'No se pudo guardar. Inténtalo de nuevo en un momento.';
 
