@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { useFinance } from '@/finance/FinanceProvider';
 import { AmountField, DayField, ErrorText, Options, SaveButton, TextField } from '@/finance/fields';
 import { KINDS, kindOf } from '@/finance/kinds';
@@ -12,7 +12,9 @@ type Props = { account?: Account; onClose: () => void };
 type Field = 'name' | 'endings' | 'limitDop' | 'limitUsd';
 
 export function AccountSheet({ account, onClose }: Props) {
-  const { balances } = useFinance();
+  const { accounts, balances } = useFinance();
+  /** The account as it is now; `account` is the one the form was filled from. */
+  const live = accounts.find((a) => a.id === account?.id);
   const [name, setName] = useState(account?.name ?? '');
   const [bank, setBank] = useState(account?.bank ?? '');
   const [kind, setKind] = useState<AccountKind>(account?.kind ?? 'debit');
@@ -30,19 +32,41 @@ export function AccountSheet({ account, onClose }: Props) {
   const limitDopField = useRef<HTMLInputElement>(null);
   const limitUsdField = useRef<HTMLInputElement>(null);
   const warning = useRef<HTMLDivElement>(null);
+  const unsaved = useId();
   const { busy, error, setError, save } = useSave();
 
   const card = kind === 'credit';
   const dollars = card && hasUsdLine;
   const usdBalance = balances.find((b) => b.accountId === account?.id && b.currency === 'USD')?.balance ?? 0;
+  // Archiving closes the sheet, so it waits until nothing typed would be lost.
+  const edited =
+    account !== undefined &&
+    (name !== account.name ||
+      bank !== account.bank ||
+      endings !== account.endings.join(', ') ||
+      hasUsdLine !== account.hasUsdLine ||
+      limitDop !== limitText(account.limitDop) ||
+      limitUsd !== limitText(account.limitUsd) ||
+      closingDay !== String(account.closingDay ?? '') ||
+      paymentDay !== String(account.paymentDay ?? ''));
+  /** Only an existing card has dollar movements that a change of line would count differently. */
+  const lineChanged = account?.kind === 'credit' && hasUsdLine !== account.hasUsdLine;
   const problemOf = (field: Field) => (problem?.field === field ? problem.message : '');
 
   useEffect(() => {
     if (warned) warning.current!.focus();
   }, [warned]);
 
-  /** What to send, or null after saying which field cannot be read. */
+  /** What to send, or null after saying why it cannot be. */
   function read(): AccountInput | null {
+    setError('');
+    setProblem(null);
+    // Sending the form would undo what changed meanwhile.
+    if (account && JSON.stringify(live) !== JSON.stringify(account)) {
+      setError('Esta cuenta cambió mientras la editabas. Ciérrala y ábrela de nuevo.');
+      setWarned(false);
+      return null;
+    }
     const fail = (field: Field, message: string) => {
       const refs = { name: nameField, endings: endingsField, limitDop: limitDopField, limitUsd: limitUsdField };
       setProblem({ field, message });
@@ -77,12 +101,10 @@ export function AccountSheet({ account, onClose }: Props) {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    setError('');
-    setProblem(null);
     const input = read();
     if (!input) return setWarned(false);
     // Only the warning's own button confirms: not Enter, nor a second tap on "Guardar".
-    if (account?.hasUsdLine && !input.hasUsdLine && usdBalance !== 0) return setWarned(true);
+    if (live?.hasUsdLine && !input.hasUsdLine && usdBalance !== 0) return setWarned(true);
     send(input);
   }
 
@@ -106,7 +128,10 @@ export function AccountSheet({ account, onClose }: Props) {
         {account ? (
           <p className="muted">Tipo: {kindOf(account.kind).label}</p>
         ) : (
-          <Options label="Tipo" options={KINDS} value={kind} onChange={setKind} />
+          <>
+            <Options label="Tipo" options={KINDS} value={kind} onChange={setKind} />
+            <p className="muted hint">Después no se puede cambiar.</p>
+          </>
         )}
         <TextField
           label="Terminaciones"
@@ -122,6 +147,13 @@ export function AccountSheet({ account, onClose }: Props) {
               <input type="checkbox" checked={hasUsdLine} onChange={(event) => toggleDollars(event.target.checked)} />
               Tiene línea en dólares
             </label>
+            {lineChanged && !warned && (
+              <p className="muted hint">
+                {hasUsdLine
+                  ? 'Las compras en dólares dejarán de contar en el saldo en pesos. Anota después el saldo en dólares.'
+                  : 'El saldo en pesos puede cambiar. Revísalo después de guardar.'}
+              </p>
+            )}
             <AmountField
               label="Límite en pesos"
               currency="DOP"
@@ -148,8 +180,8 @@ export function AccountSheet({ account, onClose }: Props) {
         {warned ? (
           <>
             <div className="callout" role="alert" tabIndex={-1} ref={warning}>
-              El saldo en dólares es {formatMoney(usdBalance, 'USD')}. Sin la línea dejará de mostrarse y no pasará al
-              saldo en pesos.
+              El saldo en dólares es {formatMoney(usdBalance, 'USD')}. Sin la línea dejará de mostrarse. El saldo en
+              pesos puede cambiar, porque incluirá las compras en dólares hechas desde que lo anotaste. Revísalo después.
             </div>
             <button
               key="confirm"
@@ -172,14 +204,22 @@ export function AccountSheet({ account, onClose }: Props) {
           <SaveButton busy={busy}>Guardar</SaveButton>
         )}
         {account && (
-          <button
-            className="button secondary large"
-            type="button"
-            disabled={busy}
-            onClick={() => void save((api) => api.archiveAccount(account.id, !account.archived), onClose)}
-          >
-            {account.archived ? 'Recuperar cuenta' : 'Archivar cuenta'}
-          </button>
+          <>
+            <button
+              className="button secondary large"
+              type="button"
+              disabled={busy || edited}
+              aria-describedby={edited ? unsaved : undefined}
+              onClick={() => void save((api) => api.archiveAccount(account.id, !account.archived), onClose)}
+            >
+              {account.archived ? 'Recuperar cuenta' : 'Archivar cuenta'}
+            </button>
+            {edited && (
+              <p id={unsaved} className="muted hint">
+                Guarda o descarta los cambios antes de {account.archived ? 'recuperar' : 'archivar'}.
+              </p>
+            )}
+          </>
         )}
       </form>
     </Sheet>

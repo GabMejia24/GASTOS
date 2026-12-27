@@ -17,6 +17,8 @@ export function BalanceSheet({ account, currency, onClose }: Props) {
     return found ? amountText(found.balance) : '';
   });
   const [problem, setProblem] = useState('');
+  /** Said to screen readers when the button changes the field, which they do not notice by themselves. */
+  const [announced, setAnnounced] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
 
@@ -32,7 +34,17 @@ export function BalanceSheet({ account, currency, onClose }: Props) {
     void save((api) => api.setBalance(account.id, currency, value), onClose);
   }
 
-  const flip = () => setAmount((typed) => (/^\s*[-−]/.test(typed) ? typed.replace(/^\s*[-−]\s*/, '') : `−${typed}`));
+  function type(typed: string) {
+    setAmount(typed);
+    setAnnounced('');
+  }
+
+  // A minus may come before or after the currency symbol.
+  function flip() {
+    const next = /[-−]/.test(amount) ? amount.replace(/[-−]/g, '') : `−${amount}`;
+    setAmount(next);
+    setAnnounced(`Ahora dice ${next}`);
+  }
 
   return (
     <Sheet title={account.name} busy={busy} onClose={onClose}>
@@ -41,14 +53,20 @@ export function BalanceSheet({ account, currency, onClose }: Props) {
           label={account.kind === 'credit' ? 'Lo que debes ahora' : 'Lo que tienes ahora'}
           currency={currency}
           value={amount}
-          onChange={setAmount}
+          onChange={type}
           problem={problem}
           ref={field}
         />
+        <p className="muted hint">
+          {account.kind === 'credit' ? 'Con signo menos, el banco te debe a ti.' : 'Con signo menos, es lo que debes.'}
+        </p>
         {/* The decimal keyboard of a phone has no minus. */}
-        <button className="link sign" type="button" onClick={flip}>
+        <button className="link sign" type="button" disabled={busy} onClick={flip}>
           Cambiar el signo
         </button>
+        <p className="sr-only" role="status">
+          {announced}
+        </p>
         <ErrorText>{error}</ErrorText>
         <SaveButton busy={busy}>Guardar</SaveButton>
       </form>

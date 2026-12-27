@@ -44,9 +44,8 @@
   overflow-wrap: anywhere;
 }
 
-.balance > p:first-child span,
-.balance strong {
-  display: block;
+.balance .balance-label {
+  flex-basis: 100%;
 }
 
 .balance strong {
@@ -165,4 +164,21 @@
 
 .sign {
   justify-self: start;
+}
+
+/* A sentence that goes with the control above it. */
+.stack > .hint {
+  margin-top: -8px;
+  padding: 0 4px;
+  font-size: 0.9375rem;
+}
+
+/* Read by screen readers, not shown. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

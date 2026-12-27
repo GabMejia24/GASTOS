@@ -128,6 +128,51 @@ describe('categories', () => {
     expect(field('Nombre')).toHaveValue('Comida');
   });
 
+  it('does not save over a category that changed while it was edited', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Comida'));
+    await type(user, 'Nombre', 'Mercado');
+    await act(async () => {
+      await db.client.rpc('fin_save_category', { p_id: 'food', p_name: 'Cena', p_icon: 'olla' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Esta categoría cambió mientras la editabas. Ciérrala y ábrela de nuevo.',
+    );
+    expect(sent(db, 'fin_save_category')).toHaveLength(1);
+    expect(field('Nombre')).toHaveValue('Mercado');
+  });
+
+  it('says what archiving and bringing back do to the budget', async () => {
+    const { user } = await setup();
+    await user.click(button('Comida'));
+    expect(screen.getByText('Al archivarla se quita su presupuesto desde enero de 2027.')).toBeInTheDocument();
+    await user.click(button('Cerrar'));
+    await user.click(button('Antigua'));
+    expect(screen.getByText('Al recuperarla tendrás que ponerle presupuesto otra vez.')).toBeInTheDocument();
+  });
+
+  it('does not archive or restore over unsaved edits', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Comida'));
+    await type(user, 'Nombre', 'Mercado');
+    expect(button('Archivar categoría')).toBeDisabled();
+    expect(button('Archivar categoría')).toHaveAccessibleDescription(
+      'Guarda o descarta los cambios antes de archivar.',
+    );
+    await type(user, 'Nombre', 'Comida');
+    expect(button('Archivar categoría')).toBeEnabled();
+    await user.click(button('Cerrar'));
+
+    await user.click(button('Antigua'));
+    await user.click(button(/^Icono:/));
+    await user.click(button('Hoja'));
+    expect(button('Recuperar categoría')).toBeDisabled();
+    expect(screen.getByText('Guarda o descarta los cambios antes de recuperar.')).toBeInTheDocument();
+    expect(sent(db, 'fin_archive_category')).toHaveLength(0);
+  });
+
   it('offers to start, not to add, when there is none', async () => {
     const { db, user } = await setup({ categories: [] });
     expect(screen.queryByRole('button', { name: 'Añadir categoría' })).not.toBeInTheDocument();
@@ -210,6 +255,18 @@ describe('the dollar rate', () => {
     await user.click(button('Guardar'));
     await closed();
     expect(sent(db, 'fin_set_rate')[0]!.args).toMatchObject({ p_month: '2027-01-01' });
+  });
+
+  it('says what it reaches by the rates there are now', async () => {
+    const { db, user } = await setup({ rates: {} });
+    await openRate(user);
+    await type(user, 'Pesos por dólar', '61');
+    await act(async () => {
+      await db.client.rpc('fin_set_rate', { p_month: '2026-10-01', p_rate: '58.00' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByText('Los meses siguientes empiezan con esta tasa.')).toBeInTheDocument();
+    expect(field('Pesos por dólar')).toHaveValue('61');
   });
 
   it('keeps what was typed when saving fails', async () => {

@@ -14,9 +14,8 @@ type Props = {
 
 export function RateSheet({ month, onClose }: Props) {
   const { summary, firstRateMonth } = useFinance();
-  // As they were when the sheet opened, which is when the screen showed this month.
-  const [before] = useState(() => ({ rate: summary.usdRate, first: firstRateMonth }));
-  const [rate, setRate] = useState(() => (before.rate === null ? '' : rateText(before.rate)));
+  // The text starts with the rate of this month, which is the one on screen when the sheet opens.
+  const [rate, setRate] = useState(() => (summary.usdRate === null ? '' : rateText(summary.usdRate)));
   const [problem, setProblem] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
@@ -44,7 +43,7 @@ export function RateSheet({ month, onClose }: Props) {
           problem={problem}
           ref={field}
         />
-        <p className="muted">{reach(month, before.first)}</p>
+        <p className="muted">{reach(month, firstRateMonth)}</p>
         <ErrorText>{error}</ErrorText>
         <SaveButton busy={busy}>Guardar</SaveButton>
       </form>

@@ -124,7 +124,7 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
     },
 
     async firstRateMonth() {
-      const found = await rows<{ month: string }>(client.from('fin_rates').select('month').order('month'));
+      const found = await rows<{ month: string }>(client.from('fin_rates').select('month').order('month').limit(1));
       return found[0]?.month ?? null;
     },
 

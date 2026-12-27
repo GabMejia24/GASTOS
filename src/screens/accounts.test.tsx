@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
@@ -25,6 +25,9 @@ const ACCOUNTS = [
   { id: 'old', name: 'Vieja', kind: 'savings', archived_at: '2027-01-02T00:00:00Z' },
 ];
 const ENDINGS = [{ account_id: 'card', ending: '0042' }];
+const CHANGED = 'Esta cuenta cambió mientras la editabas. Ciérrala y ábrela de nuevo.';
+const OFF_NOTE = 'El saldo en pesos puede cambiar. Revísalo después de guardar.';
+const ON_NOTE = 'Las compras en dólares dejarán de contar en el saldo en pesos. Anota después el saldo en dólares.';
 const balance = (account_id: string, currency: string, amount: number, missing_rate = false) => ({
   account_id,
   currency,
@@ -58,6 +61,27 @@ const group = (name: string) => screen.getByRole('list', { name });
 const sent = (db: ReturnType<typeof createFakeDb>, name: string) => db.calls.filter((c) => c.name === name);
 const saved = (db: ReturnType<typeof createFakeDb>) => sent(db, 'fin_save_account');
 const closed = () => waitFor(() => expect(dialog()).not.toBeInTheDocument());
+
+/** A change from elsewhere, such as another device, and the app reading again. */
+async function elsewhere(db: ReturnType<typeof createFakeDb>, name: string, args: Record<string, unknown>) {
+  await act(async () => {
+    await db.client.rpc(name, args);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+const cardArgs = {
+  p_id: 'card',
+  p_name: 'Tarjeta Uno',
+  p_bank: 'Banco Uno',
+  p_kind: 'credit',
+  p_endings: ['0042'],
+  p_has_usd_line: true,
+  p_limit_dop: '50000.00',
+  p_limit_usd: '1000.00',
+  p_closing_day: 15,
+  p_payment_day: 5,
+  p_note: 'nota guardada',
+};
 
 async function type(user: User, label: string, value: string) {
   await user.clear(field(label));
@@ -267,7 +291,11 @@ describe('the account form', () => {
     await user.click(button('Guardar'));
     expect(saved(db)).toHaveLength(0);
     const warning = screen.getByRole('alert');
-    expect(warning).toHaveTextContent('US$ 20.00');
+    expect(warning).toHaveTextContent(
+      'El saldo en dólares es US$ 20.00. Sin la línea dejará de mostrarse. El saldo en pesos puede cambiar, ' +
+        'porque incluirá las compras en dólares hechas desde que lo anotaste. Revísalo después.',
+    );
+    expect(screen.queryByText(OFF_NOTE)).not.toBeInTheDocument();
     expect(warning).toHaveFocus();
     // Another tap or Enter where "Guardar" was does not confirm.
     expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument();
@@ -283,6 +311,109 @@ describe('the account form', () => {
     await user.click(button('Quitar la línea y guardar'));
     await closed();
     expect(saved(db)[0]!.args).toMatchObject({ p_has_usd_line: false, p_limit_usd: null });
+  });
+
+  it('says what changing the dollar line of a card does to the peso balance', async () => {
+    const { user } = await setup({ balances: [] });
+    await user.click(button('Editar Tarjeta Uno'));
+    expect(screen.queryByText(OFF_NOTE)).not.toBeInTheDocument();
+    await user.click(field('Tiene línea en dólares'));
+    expect(screen.getByText(OFF_NOTE)).toHaveClass('muted');
+    await user.click(field('Tiene línea en dólares'));
+    expect(screen.queryByText(OFF_NOTE)).not.toBeInTheDocument();
+  });
+
+  it('says what adding a dollar line does', async () => {
+    const { user } = await setup({
+      accounts: [{ ...ACCOUNTS[0]!, has_usd_line: false, limit_usd: null }],
+      balances: [],
+    });
+    await user.click(button('Editar Tarjeta Uno'));
+    expect(screen.queryByText(ON_NOTE)).not.toBeInTheDocument();
+    await user.click(field('Tiene línea en dólares'));
+    expect(screen.getByText(ON_NOTE)).toHaveClass('muted');
+  });
+
+  it('says nothing of the peso balance for a new card', async () => {
+    const { user } = await setup();
+    await user.click(button('Añadir cuenta'));
+    await user.click(button('Crédito'));
+    await user.click(field('Tiene línea en dólares'));
+    expect(screen.queryByText(ON_NOTE)).not.toBeInTheDocument();
+  });
+
+  it('does not save over an account that changed while it was edited', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Editar Tarjeta Uno'));
+    await type(user, 'Banco', 'Banco Dos');
+    await elsewhere(db, 'fin_save_account', { ...cardArgs, p_has_usd_line: false, p_limit_usd: null });
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+    expect(saved(db)).toHaveLength(1);
+    expect(field('Banco')).toHaveValue('Banco Dos');
+  });
+
+  it('does not confirm over an account that changed either', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Editar Tarjeta Uno'));
+    await user.click(field('Tiene línea en dólares'));
+    await user.click(button('Guardar'));
+    await elsewhere(db, 'fin_save_account', { ...cardArgs, p_name: 'Otro nombre' });
+    await user.click(button('Quitar la línea y guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+    expect(saved(db)).toHaveLength(1);
+  });
+
+  it('asks with the dollar balance of now', async () => {
+    const { db, user } = await setup({ balances: [balance('card', 'USD', 0)] });
+    await user.click(button('Editar Tarjeta Uno'));
+    await elsewhere(db, 'fin_set_balance', { p_account: 'card', p_currency: 'USD', p_amount: '7.00' });
+    await user.click(field('Tiene línea en dólares'));
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent('US$ 7.00');
+    expect(saved(db)).toHaveLength(0);
+  });
+
+  it('clears an old field problem when confirming', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Editar Tarjeta Uno'));
+    await user.click(field('Tiene línea en dólares'));
+    await user.click(button('Guardar'));
+    await user.clear(field('Nombre'));
+    await user.click(button('Quitar la línea y guardar'));
+    expect(field('Nombre')).toHaveAttribute('aria-invalid', 'true');
+    await type(user, 'Nombre', 'Tarjeta Uno');
+    db.fail('fin_save_account');
+    await user.click(button('Quitar la línea y guardar'));
+    await screen.findByText(/No sabemos si se guardó/);
+    expect(field('Nombre')).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('does not archive or restore over unsaved edits', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Editar Cuenta Uno'));
+    await type(user, 'Banco', 'Banco Dos');
+    expect(button('Archivar cuenta')).toBeDisabled();
+    expect(button('Archivar cuenta')).toHaveAccessibleDescription('Guarda o descarta los cambios antes de archivar.');
+    await type(user, 'Banco', 'Banco Uno');
+    expect(button('Archivar cuenta')).toBeEnabled();
+    expect(screen.queryByText(/Guarda o descarta/)).not.toBeInTheDocument();
+    await user.click(button('Cerrar'));
+
+    await user.click(button('Editar Vieja'));
+    await type(user, 'Nombre', 'Antigua');
+    expect(button('Recuperar cuenta')).toBeDisabled();
+    expect(screen.getByText('Guarda o descarta los cambios antes de recuperar.')).toBeInTheDocument();
+    expect(sent(db, 'fin_archive_account')).toHaveLength(0);
+  });
+
+  it('says on creation that the kind is for good', async () => {
+    const { user } = await setup();
+    await user.click(button('Añadir cuenta'));
+    expect(screen.getByText('Después no se puede cambiar.')).toBeInTheDocument();
+    await user.click(button('Cerrar'));
+    await user.click(button('Editar Cuenta Uno'));
+    expect(screen.queryByText('Después no se puede cambiar.')).not.toBeInTheDocument();
   });
 
   it('removes a dollar line without asking when its balance is zero', async () => {
@@ -380,5 +511,45 @@ describe('balances', () => {
     await closed();
     expect(sent(db, 'fin_set_balance')[0]!.args).toMatchObject({ p_amount: '-45.50' });
     expect(account('Cuenta Uno')).toHaveTextContent('−RD$ 45.50');
+  });
+
+  it('says what a minus means', async () => {
+    const { user } = await setup();
+    await user.click(button('Corregir saldo de Cuenta Uno'));
+    expect(screen.getByText('Con signo menos, es lo que debes.')).toHaveClass('muted');
+    await user.click(button('Cerrar'));
+    await user.click(button('Corregir saldo en pesos de Tarjeta Uno'));
+    expect(screen.getByText('Con signo menos, el banco te debe a ti.')).toHaveClass('muted');
+  });
+
+  it('announces the new value when the sign changes', async () => {
+    const { user } = await setup();
+    await user.click(button('Corregir saldo de Cuenta Uno'));
+    await type(user, 'Lo que tienes ahora', '30');
+    const announced = within(screen.getByRole('dialog')).getByRole('status');
+    expect(announced).toBeEmptyDOMElement();
+    await user.click(button('Cambiar el signo'));
+    expect(announced).toHaveTextContent('Ahora dice −30');
+    await type(user, 'Lo que tienes ahora', '30');
+    expect(announced).toBeEmptyDOMElement();
+  });
+
+  it.each(['RD$ -5', 'RD$−5', '−RD$ 5', '-5'])('takes the minus out wherever it is: %s', async (typed) => {
+    const { user } = await setup();
+    await user.click(button('Corregir saldo de Cuenta Uno'));
+    await type(user, 'Lo que tienes ahora', typed);
+    await user.click(button('Cambiar el signo'));
+    expect(field('Lo que tienes ahora')).toHaveValue(typed.replace(/[-−]/, ''));
+  });
+
+  it('does not change the sign while saving', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Corregir saldo de Cuenta Uno'));
+    await type(user, 'Lo que tienes ahora', '30');
+    const held = db.hold('fin_set_balance');
+    await user.click(button('Guardar'));
+    expect(button('Cambiar el signo')).toBeDisabled();
+    await act(async () => held.stop());
+    await closed();
   });
 });

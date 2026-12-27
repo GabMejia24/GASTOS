@@ -110,12 +110,13 @@ function Balance({ account, currency, onCorrect }: { account: Account; currency:
 
   return (
     <div className="balance">
-      <p>
-        <span className="muted">
-          {card ? 'Lo que debes' : 'Lo que tienes'}
-          {inCurrency}
-        </span>
-        {found ? <strong>{formatMoney(found.balance, currency)}</strong> : <span>Sin saldo anotado</span>}
+      <p className="balance-label muted">
+        {card ? 'Lo que debes' : 'Lo que tienes'}
+        {inCurrency}
+      </p>
+      {/* The label has its own line, so its length does not move the button. */}
+      <p className="balance-amount">
+        {found ? <strong>{formatMoney(found.balance, currency)}</strong> : 'Sin saldo anotado'}
       </p>
       <button
         className="link"

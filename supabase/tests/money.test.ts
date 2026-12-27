@@ -437,6 +437,20 @@ describe('balances', () => {
     expect(await balanceOf(db, data.card)).toEqual({ DOP: 400 });
   });
 
+  it('moves dollar movements into the peso balance while the card has no line', async () => {
+    const { db } = context();
+    const card = await account(db, USER_A, 'credit', true);
+    await note(db, card, 100);
+    await note(db, card, 10, 'USD');
+    await movement(db, { account_id: card, currency: 'USD', amount: 5 });
+    const line = (on: boolean) => db.query('update public.fin_accounts set has_usd_line = $2 where id = $1', [card, on]);
+    expect(await balanceOf(db, card)).toEqual({ DOP: 100, USD: 15 });
+    await line(false);
+    expect(await balanceOf(db, card)).toEqual({ DOP: 400 });
+    await line(true);
+    expect(await balanceOf(db, card)).toEqual({ DOP: 100, USD: 15 });
+  });
+
   it('flags only the rows that miss a rate', async () => {
     const { db, data } = context();
     await db.query('delete from public.fin_rates');
