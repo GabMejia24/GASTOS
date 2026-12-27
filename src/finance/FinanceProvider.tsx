@@ -18,6 +18,7 @@ type Data = {
   categories: Category[];
   accounts: Account[];
   balances: Balance[];
+  firstRateMonth: string | null;
 };
 
 type State =
@@ -93,13 +94,14 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
         // Without a usable session the request would go out as nobody. Offline, asking for the
         // session can take as long as the client keeps trying to refresh it.
         if (!navigator.onLine || !(await signedIn())) throw { code: '', message: 'Failed to fetch' };
-        const [summary, categories, accounts, balances] = await Promise.all([
+        const [summary, categories, accounts, balances, firstRateMonth] = await Promise.all([
           api.summary(asked.month),
           api.categories(),
           api.accounts(),
           api.balances(),
+          api.firstRateMonth(),
         ]);
-        return { month: asked.month, summary, categories, accounts, balances };
+        return { month: asked.month, summary, categories, accounts, balances, firstRateMonth };
       }
 
       const outcome: Promise<{ error?: unknown }> = fetchAll().then(

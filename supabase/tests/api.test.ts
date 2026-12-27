@@ -57,6 +57,8 @@ it('reads what the seed wrote', async () => {
     missingRate: false,
   });
 
+  expect(await api.firstRateMonth()).toMatch(/^202\d-\d\d-01$/);
+
   const summary = await api.summary(MONTH);
   expect(summary).toEqual({
     month: MONTH,

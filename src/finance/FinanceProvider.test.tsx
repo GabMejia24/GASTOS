@@ -20,7 +20,7 @@ const LOAD_FAILED = 'No se pudieron cargar tus datos.';
 const SAVED_NOT_REFRESHED = 'Guardado, pero no se pudieron actualizar los números.';
 const REFRESH_FAILED = 'No se pudieron actualizar tus datos.';
 const MONTH_FAILED = 'No se pudo cargar ese mes. Inténtalo de nuevo.';
-const READS = ['fin_month_summary', 'fin_categories', 'fin_accounts', 'fin_account_endings', 'fin_account_balances'];
+const READS = ['fin_month_summary', 'fin_categories', 'fin_accounts', 'fin_account_endings', 'fin_account_balances', 'fin_rates'];
 
 const seed = () => ({
   categories: [{ id: 'food', name: 'Comida', icon: 'cubiertos' }],

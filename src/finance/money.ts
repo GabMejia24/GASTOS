@@ -44,3 +44,32 @@ export function formatMoney(value: number, currency: Currency = 'DOP'): string {
   const sign = text.startsWith('−') ? '−' : '';
   return `${sign}${SYMBOLS[currency]} ${text.slice(sign.length)}`;
 }
+
+export const RATE_PROBLEM = 'Escribe la tasa así: 60.50';
+
+/** As a rate is typed: commas by thousands or none, and up to 4 decimals. */
+const RATE = /^([-−])?\s*(?:RD\$\s*)?([1-9]\d{0,2}(?:,\d{3})+|\d+)(?:\.(\d{1,4}))?$/;
+
+/**
+ * A dollar rate as the database takes it, at least 2 decimals, such as '60.50'; or why it
+ * cannot be saved. It stays text all the way.
+ */
+export function parseRate(text: string): { rate: string; problem?: never } | { problem: string; rate?: never } {
+  const match = RATE.exec(text.trim());
+  if (!match) return { problem: RATE_PROBLEM };
+  const [, minus, whole, decimals = ''] = match;
+  const digits = whole!.replaceAll(',', '').replace(/^0+(?=\d)/, '');
+  if (minus || !/[1-9]/.test(digits + decimals)) return { problem: 'La tasa debe ser mayor que cero.' };
+  // numeric(10,4) holds 6 digits before the point.
+  if (digits.length > 6) return { problem: 'La tasa debe ser menor que 1,000,000.' };
+  return { rate: `${digits}.${decimals.padEnd(2, '0')}` };
+}
+
+/** A rate as its field takes it, with 2 to 4 decimals: '1,060.125'. */
+export const rateText = (rate: number): string =>
+  rate
+    .toFixed(4)
+    .replace(/0{1,2}$/, '')
+    .replace(/\B(?=(\d{3})+\.)/g, ',');
+
+export const formatRate = (rate: number): string => `${SYMBOLS.DOP} ${rateText(rate)}`;

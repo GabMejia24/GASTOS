@@ -20,6 +20,8 @@ export interface FinanceApi {
   accounts(): Promise<Account[]>;
   balances(): Promise<Balance[]>;
   summary(month: string): Promise<MonthSummary>;
+  /** The earliest month with a rate written, or null without any. */
+  firstRateMonth(): Promise<string | null>;
   saveCategory(c: { id: string | null; name: string; icon: string }): Promise<void>;
   archiveCategory(id: string, archived: boolean): Promise<void>;
   saveAccount(a: AccountInput): Promise<void>;
@@ -119,6 +121,11 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
         client.rpc('fin_month_summary', { p_month: month }),
       )) as SummaryRow;
       return { ...rest, usdRate: usd_rate, missingRate: missing_rate };
+    },
+
+    async firstRateMonth() {
+      const found = await rows<{ month: string }>(client.from('fin_rates').select('month').order('month'));
+      return found[0]?.month ?? null;
     },
 
     saveCategory: ({ id, name, icon }) => call('fin_save_category', { p_id: id, p_name: name, p_icon: icon }),

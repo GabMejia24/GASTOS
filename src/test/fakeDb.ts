@@ -17,6 +17,10 @@ export type Seed = {
   spent?: Record<string, number>;
   /** Budgets already written, by the same key. */
   budgets?: Record<string, number>;
+  /** Balances already written, as the database returns them. */
+  balances?: Row[];
+  /** Rates already written, by month. */
+  rates?: Record<string, number>;
   held?: number;
   missingRate?: boolean;
 };
@@ -44,8 +48,9 @@ export function createFakeDb(seed: Seed = {}) {
     const [month, category] = key.split('|') as [string, string];
     return { category, month, amount };
   });
-  const rates: { month: string; rate: number }[] = [];
-  const balances: Row[] = [];
+  const rates = Object.entries(seed.rates ?? {}).map(([month, rate]) => ({ month, rate }));
+  tables.fin_rates = rates;
+  const balances: Row[] = [...(seed.balances ?? [])];
   let ids = 0;
 
   /** Every query and function call, in the order they were sent. */
@@ -118,7 +123,8 @@ export function createFakeDb(seed: Seed = {}) {
     const spent = categories.reduce((sum, c) => sum + c.spent, 0);
     return {
       month,
-      usd_rate: latest(rates, month)?.rate ?? null,
+      // Before the first rate, the first one.
+      usd_rate: (latest(rates, month) ?? [...rates].sort((a, b) => (a.month < b.month ? -1 : 1))[0])?.rate ?? null,
       budget,
       spent,
       left: budget - spent,
@@ -134,7 +140,9 @@ export function createFakeDb(seed: Seed = {}) {
   const functions: Record<string, (args: Row) => unknown> = {
     fin_start: () => null,
     fin_month_summary: ({ p_month }) => summary(p_month as string),
-    fin_account_balances: () => balances,
+    // Without a dollar line its balance is not returned.
+    fin_account_balances: () =>
+      balances.filter((b) => b.currency === 'DOP' || find('fin_accounts', b.account_id).has_usd_line),
     fin_save_category: ({ p_id, p_name, p_icon }) => {
       if (p_id) Object.assign(find('fin_categories', p_id), { name: p_name, icon: p_icon });
       else {
@@ -186,6 +194,8 @@ export function createFakeDb(seed: Seed = {}) {
       budgets.push({ category: p_category as string, month: p_month as string, amount: Number(p_amount) });
     },
     fin_set_rate: ({ p_month, p_rate }) => {
+      const i = rates.findIndex((r) => r.month === p_month);
+      if (i >= 0) rates.splice(i, 1);
       rates.push({ month: p_month as string, rate: Number(p_rate) });
     },
   };

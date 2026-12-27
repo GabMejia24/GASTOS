@@ -1,12 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { useFinance } from '@/finance/FinanceProvider';
-import { ErrorText } from '@/finance/fields';
 import { formatMoney } from '@/finance/money';
-import { addMonths, currentMonth, daysLeft, monthName } from '@/finance/months';
+import { MonthNav } from '@/finance/MonthNav';
+import { daysLeft } from '@/finance/months';
 import { BudgetSheet } from '@/finance/sheets/BudgetSheet';
 import type { CategoryMonth, MonthSummary } from '@/finance/types';
-import { useSave } from '@/finance/useSave';
+import { Start } from '@/finance/Start';
 import { Screen } from '@/screens/Screen';
 import { iconName } from '@/ui/iconName';
 import { Icon } from '@/ui/icons';
@@ -17,20 +17,6 @@ export function HomeScreen() {
   const { categories } = useFinance();
 
   return <Screen title="Inicio">{categories.length === 0 ? <Start /> : <Month />}</Screen>;
-}
-
-function Start() {
-  const { busy, error, save } = useSave();
-
-  return (
-    <div className="card stack">
-      <p>Empieza con categorías comunes, como comida y transporte; luego puedes cambiarlas.</p>
-      <ErrorText>{error}</ErrorText>
-      <button className="button large" type="button" disabled={busy} onClick={() => void save((api) => api.start())}>
-        {busy ? 'Guardando' : 'Empezar'}
-      </button>
-    </div>
-  );
 }
 
 function Month() {
@@ -65,58 +51,6 @@ function Month() {
         </ul>
       )}
       {editing && <BudgetSheet {...editing} onClose={() => setEditing(null)} />}
-    </>
-  );
-}
-
-function MonthNav() {
-  const { month, setMonth } = useFinance();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const previous = useRef<HTMLButtonElement>(null);
-  const next = useRef<HTMLButtonElement>(null);
-  const last = month >= currentMonth();
-
-  // Reaching the current month disables "next": the focus it may have goes to the other button.
-  useLayoutEffect(() => {
-    if (last && document.activeElement === next.current) previous.current!.focus();
-  }, [last]);
-
-  async function go(step: number) {
-    // Not `disabled`, which would drop the keyboard focus.
-    if (loading) return;
-    setLoading(true);
-    setError('');
-    const result = await setMonth(addMonths(month, step));
-    setLoading(false);
-    if (!result.ok) setError(result.message);
-  }
-
-  return (
-    <>
-      <div className="months">
-        <button
-          ref={previous}
-          type="button"
-          aria-label="Mes anterior"
-          aria-disabled={loading || undefined}
-          onClick={() => void go(-1)}
-        >
-          <Icon name="navAnterior" />
-        </button>
-        <h2 aria-live="polite">{monthName(month)}</h2>
-        <button
-          ref={next}
-          type="button"
-          aria-label="Mes siguiente"
-          aria-disabled={loading || undefined}
-          disabled={last}
-          onClick={() => void go(1)}
-        >
-          <Icon name="navSiguiente" />
-        </button>
-      </div>
-      <ErrorText>{error}</ErrorText>
     </>
   );
 }

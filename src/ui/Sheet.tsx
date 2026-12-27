@@ -29,7 +29,10 @@ export function Sheet({ title, onClose, busy = false, children }: Props) {
     // The dialog is removed without close(), so the browser does not give the focus back. Closing
     // it here would report a close afterwards, and under StrictMode that would dismiss the sheet.
     return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+      // What opened it may be gone, such as a row that moved to another list: the screen's
+      // heading then takes the focus.
+      const back = opener instanceof HTMLElement && opener.isConnected ? opener : null;
+      (back ?? document.querySelector<HTMLElement>('main h1'))?.focus({ preventScroll: true });
     };
   }, [opener]);
 

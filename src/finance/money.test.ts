@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountText, AMOUNT_PROBLEM, formatMoney, parseAmount } from '@/finance/money';
+import { amountText, AMOUNT_PROBLEM, formatMoney, formatRate, parseRate, parseAmount } from '@/finance/money';
 
 describe('parseAmount', () => {
   it.each([
@@ -78,5 +78,42 @@ describe('amountText', () => {
   ])('writes %s as a field takes it', (value, text) => {
     expect(amountText(value)).toBe(text);
     expect(parseAmount(text, { negative: true })).not.toBeNull();
+  });
+});
+
+describe('parseRate', () => {
+  it.each([
+    ['60', '60.00'],
+    ['60.5', '60.50'],
+    [' 60.1234 ', '60.1234'],
+    ['RD$ 1,060.125', '1060.125'],
+    ['999,999.9999', '999999.9999'],
+    ['0.0001', '0.0001'],
+    ['060', '60.00'],
+  ])('reads %s', (typed, rate) => {
+    expect(parseRate(typed)).toEqual({ rate });
+  });
+
+  it.each(['0', '0.0000', '-5', '−5'])('refuses what is not above zero: %s', (typed) => {
+    expect(parseRate(typed)).toEqual({ problem: 'La tasa debe ser mayor que cero.' });
+  });
+
+  it.each(['', 'abc', '1.234,5', '60,5', '60.12345', 'US$ 60', '.5'])('asks again for %s', (typed) => {
+    expect(parseRate(typed)).toEqual({ problem: 'Escribe la tasa así: 60.50' });
+  });
+
+  it('refuses a million', () => {
+    expect(parseRate('1,000,000')).toEqual({ problem: 'La tasa debe ser menor que 1,000,000.' });
+  });
+});
+
+describe('formatRate', () => {
+  it.each([
+    [60, 'RD$ 60.00'],
+    [60.5, 'RD$ 60.50'],
+    [60.125, 'RD$ 60.125'],
+    [1060.1234, 'RD$ 1,060.1234'],
+  ])('shows %s with two to four decimals', (rate, shown) => {
+    expect(formatRate(rate)).toBe(shown);
   });
 });
