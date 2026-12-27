@@ -1,0 +1,44 @@
+:root {
+  --paper: #f2f2f5;
+  --sheet: #ffffff;
+  --ink: #1c1c1e;
+  --muted: #63636a;
+  --line: #e3e3e8;
+  --wash: #dfe2ea;
+  --seal: #d6331f;
+  --link: #b52a18;
+  /* Borders of the grouped fields: the lightest of this grey with 3:1 on sheet and paper. */
+  --field-border: #8b8b92;
+  /* Empty seal slots. */
+  --outline: #c9c9d0;
+  --side: #eaeaef;
+  --tile: #e2e2e8;
+  --tile-strong: #c6c6cf;
+  /* Translucent surfaces: the tab bar, and the tint of soft buttons and the active tab. */
+  --glass: #ffffffe6;
+  --tint: #7676801f;
+  /* Empty squares, and what a modal sheet covers. */
+  --empty: #f7f7f9;
+  --scrim: #1c1c1e66;
+
+  --shadow-bar: 0 0 0 0.5px #00000012, 0 10px 30px #00000021;
+  --shadow-logo: 0 14px 30px #d6331f52;
+
+  --radius-tile: 9px;
+  --radius-nav: 11px;
+  --radius-field: 18px;
+  --radius-card: 22px;
+  --radius-logo: 24px;
+  --radius-hero: 26px;
+  --radius-bar: 30px;
+  --radius-pill: 999px;
+
+  /* One easing everywhere, and three lengths. */
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-press: 100ms;
+  --motion: 220ms;
+  --motion-slow: 320ms;
+
+  --font-title: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter Variable', Inter, 'Segoe UI', sans-serif;
+  --font-text: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', Inter, 'Segoe UI', sans-serif;
+}
