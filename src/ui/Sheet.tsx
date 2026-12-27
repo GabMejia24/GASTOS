@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { leaveSheet } from '@/ui/motion';
 
 type Props = {
@@ -13,6 +13,9 @@ type Props = {
 export function Sheet({ title, onClose, busy = false, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
+  // What had the focus before the sheet took it. Read while rendering: by the time an effect
+  // runs again, as under StrictMode, it would be the sheet's own heading.
+  const [opener] = useState(() => document.activeElement);
   const close = () => {
     if (!busy) onClose();
   };
@@ -23,7 +26,12 @@ export function Sheet({ title, onClose, busy = false, children }: Props) {
     const dialog = ref.current!;
     if (!dialog.open) dialog.showModal();
     dialog.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
-  }, []);
+    // The dialog is removed without close(), so the browser does not give the focus back. Closing
+    // it here would report a close afterwards, and under StrictMode that would dismiss the sheet.
+    return () => {
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
 
   return (
     <dialog

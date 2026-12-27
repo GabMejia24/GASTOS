@@ -26,6 +26,16 @@
   font-size: 22px;
 }
 
+/* While a month loads the buttons keep the focus, so they only look disabled. */
+.months button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.months button[aria-disabled='true']:active {
+  transform: none;
+}
+
 .page > .months + .message {
   margin-top: 12px;
 }

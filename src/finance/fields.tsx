@@ -1,4 +1,4 @@
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, type Ref, useId } from 'react';
 import { currencySymbol } from '@/finance/money';
 import type { Currency } from '@/finance/types';
 
@@ -38,32 +38,48 @@ export function AmountField({
   value,
   onChange,
   currency,
+  problem,
+  ref,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   currency?: Currency;
+  /** Why what is typed cannot be saved. Whoever sets it also moves the focus here, through `ref`. */
+  problem?: string;
+  ref?: Ref<HTMLInputElement>;
 }) {
   const id = useId();
   const symbol = `${id}-currency`;
+  const message = `${id}-problem`;
+  const describedBy = [currency && symbol, problem && message].filter(Boolean).join(' ');
   return (
-    <div className="field">
-      {/* The currency stays out of the label, which names the field. */}
-      <label htmlFor={id}>
-        <span>{label}</span>
-      </label>
-      <div className="amount">
-        {currency && <span id={symbol}>{currencySymbol(currency)}</span>}
-        <input
-          id={id}
-          value={value}
-          autoComplete="off"
-          inputMode="decimal"
-          aria-describedby={currency && symbol}
-          onChange={(event) => onChange(event.target.value)}
-        />
+    <>
+      <div className="field">
+        {/* The currency stays out of the label, which names the field. */}
+        <label htmlFor={id}>
+          <span>{label}</span>
+        </label>
+        <div className="amount">
+          {currency && <span id={symbol}>{currencySymbol(currency)}</span>}
+          <input
+            ref={ref}
+            id={id}
+            value={value}
+            autoComplete="off"
+            inputMode="decimal"
+            aria-invalid={problem ? true : undefined}
+            aria-describedby={describedBy || undefined}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        </div>
       </div>
-    </div>
+      {problem && (
+        <p id={message} className="message" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
   );
 }
 

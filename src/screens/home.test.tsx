@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { AMOUNT_PROBLEM } from '@/finance/money';
@@ -20,10 +21,11 @@ const seed = (more: Seed = {}): Seed => ({
   ...more,
 });
 
-async function setup(more?: Seed) {
+async function setup(more?: Seed, { strict = false } = {}) {
   const db = createFakeDb(seed(more));
   const auth = createFakeAuth(session, db);
-  render(<App config={config} client={auth.client} />);
+  const app = <App config={config} client={auth.client} />;
+  render(strict ? <StrictMode>{app}</StrictMode> : app);
   await screen.findByRole('navigation');
   return { db, user: userEvent.setup() };
 }
@@ -50,7 +52,19 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2027-01-20T12:00:00-04:00'));
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** jsdom lacks this of a browser: while a modal dialog is open, nothing outside it takes focus. */
+function keepFocusInModals() {
+  const focus = HTMLElement.prototype.focus;
+  vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options) {
+    const modal = document.querySelector('dialog[open]');
+    if (!modal || modal.contains(this)) focus.call(this, options);
+  });
+}
 
 describe('the month', () => {
   it('says what is left, of how much and for how many days', async () => {
@@ -115,7 +129,7 @@ describe('the month', () => {
 
     const held = db.hold('fin_month_summary');
     await user.click(previous());
-    expect(previous()).toBeDisabled();
+    expect(previous()).toHaveAttribute('aria-disabled', 'true');
     expect(next()).toBeDisabled();
     await act(async () => held.stop());
 
@@ -125,6 +139,38 @@ describe('the month', () => {
     await user.click(next());
     await waitFor(() => expect(month()).toHaveTextContent('Enero de 2027'));
     expect(next()).toBeDisabled();
+  });
+
+  it('keeps the keyboard on the month buttons while a month loads', async () => {
+    const { db, user } = await setup();
+    const held = db.hold('fin_month_summary');
+    const reads = () => db.names().filter((name) => name === 'fin_month_summary').length;
+    previous().focus();
+    await user.keyboard('{Enter}');
+
+    expect(previous()).toHaveFocus();
+    expect(previous()).toBeEnabled();
+    expect(previous()).toHaveAttribute('aria-disabled', 'true');
+    const sent = reads();
+    await user.keyboard('{Enter}');
+    expect(reads()).toBe(sent);
+
+    await act(async () => held.stop());
+    expect(month()).toHaveTextContent('Diciembre de 2026');
+    expect(previous()).toHaveFocus();
+    expect(previous()).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('moves the focus on when going forward disables the button that had it', async () => {
+    const { user } = await setup();
+    await user.click(previous());
+    await waitFor(() => expect(month()).toHaveTextContent('Diciembre de 2026'));
+    next().focus();
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(month()).toHaveTextContent('Enero de 2027'));
+    expect(next()).toBeDisabled();
+    expect(previous()).toHaveFocus();
   });
 
   it('speaks of a past month in the past', async () => {
@@ -190,7 +236,14 @@ describe('budgets', () => {
     await user.click(button(/^Comida/));
     await fill(user, typed);
     expect(screen.getByRole('alert')).toHaveTextContent(AMOUNT_PROBLEM);
-    expect(screen.getByLabelText('Presupuesto')).toHaveValue(typed);
+    const field = screen.getByLabelText('Presupuesto');
+    expect(field).toHaveValue(typed);
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(field).toHaveAccessibleDescription(`RD$ ${AMOUNT_PROBLEM}`);
+    expect(field).toHaveFocus();
+    // Also the second time, with the same message already there.
+    await user.click(button('Guardar'));
+    expect(field).toHaveFocus();
     expect(budgetCalls(db)).toHaveLength(0);
   });
 
@@ -246,6 +299,30 @@ describe('budgets', () => {
     expect(document.querySelector('dialog')).toBeNull();
   });
 
+  describe.each([false, true])('focus when a sheet closes (StrictMode: %s)', (strict) => {
+    async function open() {
+      keepFocusInModals();
+      const context = await setup(undefined, { strict });
+      await context.user.click(button(/^Comida/));
+      expect(screen.getByRole('heading', { name: 'Comida' })).toHaveFocus();
+      return context;
+    }
+
+    it('returns to the category after cancelling', async () => {
+      const { user } = await open();
+      await user.click(button('Cerrar'));
+      expect(dialog()).not.toBeInTheDocument();
+      expect(button(/^Comida/)).toHaveFocus();
+    });
+
+    it('returns to the category after saving', async () => {
+      const { user } = await open();
+      await fill(user, '1200');
+      await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+      expect(button(/^Comida/)).toHaveFocus();
+    });
+  });
+
   it('does not open a budget for spending without category', async () => {
     await setup({ spent: { [`${JANUARY}|null`]: 75 } });
     expect(screen.getByText('Sin categoría')).toBeInTheDocument();
@@ -259,6 +336,7 @@ describe('budgets', () => {
       spent: { [`${JANUARY}|old`]: 20 },
     });
     expect(screen.getByText('Antigua')).toBeInTheDocument();
+    expect(screen.getByText('archivada')).toHaveClass('muted');
     expect(screen.queryByRole('button', { name: /Antigua/ })).not.toBeInTheDocument();
   });
 });

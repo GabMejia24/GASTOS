@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { useFinance } from '@/finance/FinanceProvider';
 import { ErrorText } from '@/finance/fields';
@@ -23,7 +23,7 @@ function Start() {
   const { busy, error, save } = useSave();
 
   return (
-    <div className="card stack start">
+    <div className="card stack">
       <p>Empieza con categorías comunes, como comida y transporte; luego puedes cambiarlas.</p>
       <ErrorText>{error}</ErrorText>
       <button className="button large" type="button" disabled={busy} onClick={() => void save((api) => api.start())}>
@@ -73,8 +73,18 @@ function MonthNav() {
   const { month, setMonth } = useFinance();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const last = month >= currentMonth();
+
+  // Reaching the current month disables "next": the focus it may have goes to the other button.
+  useLayoutEffect(() => {
+    if (last && document.activeElement === next.current) previous.current!.focus();
+  }, [last]);
 
   async function go(step: number) {
+    // Not `disabled`, which would drop the keyboard focus.
+    if (loading) return;
     setLoading(true);
     setError('');
     const result = await setMonth(addMonths(month, step));
@@ -85,14 +95,22 @@ function MonthNav() {
   return (
     <>
       <div className="months">
-        <button type="button" aria-label="Mes anterior" disabled={loading} onClick={() => void go(-1)}>
+        <button
+          ref={previous}
+          type="button"
+          aria-label="Mes anterior"
+          aria-disabled={loading || undefined}
+          onClick={() => void go(-1)}
+        >
           <Icon name="navAnterior" />
         </button>
         <h2 aria-live="polite">{monthName(month)}</h2>
         <button
+          ref={next}
           type="button"
           aria-label="Mes siguiente"
-          disabled={loading || month >= currentMonth()}
+          aria-disabled={loading || undefined}
+          disabled={last}
           onClick={() => void go(1)}
         >
           <Icon name="navSiguiente" />
@@ -147,6 +165,7 @@ function Budget({ category, onEdit }: { category: CategoryMonth; onEdit: (catego
       </span>
       <span className="budget-body">
         <span className="name">{name}</span>
+        {archived && <span className="muted">archivada</span>}
         <span className="amounts">
           <span>{spentText}</span>
           {budgetText && (
