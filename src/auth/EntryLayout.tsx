@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react';
 import { useDocumentTitle } from '@/lib/useDocumentTitle';
 
-// Positions of the coloured tiles in each 9x9 block, as in the mockup.
-const SEALED = [4, 11, 24, 37, 16, 29];
+// Positions of the darker tiles in each 9x9 block.
 const STRONG = [2, 13, 20, 34, 43, 7];
-const TILES = Array.from({ length: 81 }, (_, i) => (SEALED.includes(i) ? 'sealed' : STRONG.includes(i) ? 'strong' : ''));
+const TILES = Array.from({ length: 81 }, (_, i) => (STRONG.includes(i) ? 'strong' : ''));
 // Wide screens repeat the block, so the tiles never stretch.
 const BLOCKS = [0, 1, 2, 3, 4];
 

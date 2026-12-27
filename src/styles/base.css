@@ -157,10 +157,6 @@ h1:focus-visible {
   background: var(--tile);
 }
 
-.tiles i.sealed {
-  background: var(--seal);
-}
-
 .tiles i.strong {
   background: var(--tile-strong);
 }
