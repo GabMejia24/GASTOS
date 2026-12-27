@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { currentDay, msToNextDay, addMonths, currentMonth, daysLeft, monthName , dayName, fullDate, timeOf } from '@/finance/months';
+import {
+  addMonths,
+  currentDay,
+  currentMonth,
+  dayName,
+  daysLeft,
+  fullDate,
+  monthName,
+  msToNextDay,
+  timeOf,
+} from '@/finance/months';
 
 const at = (text: string) => new Date(text);
 

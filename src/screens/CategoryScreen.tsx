@@ -63,25 +63,27 @@ function Figures({ month, figures }: { month: string; figures: CategoryMonth }) 
   const amount = formatMoney(spent);
 
   return (
-    <section className="card figure">
-      <p>
-        <span>{daysLeft(month) !== null ? 'Llevas gastado' : 'Gastaste'}</span>{' '}
-        <strong className={amount.length > 17 ? 'long' : undefined}>{amount}</strong>
-      </p>
-      {id !== null && <p className="muted">{budget > 0 ? `de ${formatMoney(budget)}` : 'Sin presupuesto'}</p>}
-      {budget > 0 && <BudgetBar spent={spent} budget={budget} />}
-      {budget > 0 && spent > budget && <p className="excess">Te pasaste por {formatMoney(spent - budget)}</p>}
-      {id !== null && !archived && (
-        <button
-          className="button secondary"
-          type="button"
-          onClick={() => setEditing({ category: { ...figures, id }, month })}
-        >
-          Cambiar presupuesto
-        </button>
-      )}
+    <>
+      <section className="card figure">
+        <p>
+          <span>{daysLeft(month) !== null ? 'Llevas gastado' : 'Gastaste'}</span>{' '}
+          <strong className={amount.length > 17 ? 'long' : undefined}>{amount}</strong>
+        </p>
+        {id !== null && <p className="muted">{budget > 0 ? `de ${formatMoney(budget)}` : 'Sin presupuesto'}</p>}
+        {budget > 0 && <BudgetBar spent={spent} budget={budget} />}
+        {budget > 0 && spent > budget && <p className="excess">Te pasaste por {formatMoney(spent - budget)}</p>}
+        {id !== null && !archived && (
+          <button
+            className="button secondary"
+            type="button"
+            onClick={() => setEditing({ category: { ...figures, id }, month })}
+          >
+            Cambiar presupuesto
+          </button>
+        )}
+      </section>
       {editing && <BudgetSheet {...editing} onClose={() => setEditing(null)} />}
-    </section>
+    </>
   );
 }
 
@@ -91,7 +93,10 @@ function List({ month, categoryId, name }: { month: string; categoryId: string |
   const { status, data, stale, retry } = useRead(`movements|${month}|${categoryId}`, (api) =>
     api.categoryMovements(month, categoryId),
   );
+  /** The movement of the open sheet, as last read: it outlives a list that no longer has it. */
   const [open, setOpen] = useState<CategoryMovement | null>(null);
+  const fresh = data?.find((movement) => movement.id === open?.id);
+  if (fresh && fresh !== open) setOpen(fresh);
   const region = useRef<HTMLElement>(null);
 
   // The button goes away with the answer, so the focus moves to the list first.

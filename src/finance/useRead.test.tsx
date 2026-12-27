@@ -381,7 +381,6 @@ describe('the protections of the account', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-
   it('fails at once offline, sending nothing', async () => {
     const { db, signedIn } = setup();
     await shows('food ready m-food');

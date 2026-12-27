@@ -203,6 +203,12 @@ describe('the screen of a category', () => {
     expect(screen.getByText('de RD$ 2,000.00')).toBeInTheDocument();
     expect(button('Cambiar presupuesto')).toHaveFocus();
   });
+
+  it('keeps the budget sheet out of the card of the figures, and its styles', async () => {
+    const { user } = await setup();
+    await user.click(button('Cambiar presupuesto'));
+    expect(screen.getByRole('dialog').closest('.figure')).toBeNull();
+  });
 });
 
 describe('reading the list', () => {
@@ -343,6 +349,54 @@ describe('the sheet of a movement', () => {
     expect(detail('Origen')).toHaveTextContent('Anotado a mano');
   });
 
+  it('calls a debt payment by its name, in the row and in the sheet', async () => {
+    const { user } = await setup({ movements: [row('Cuota', { type: 'debt_payment' })] });
+    const paid = await movement('Cuota');
+    expect(paid).toHaveTextContent('Pago de deuda');
+    await user.click(paid);
+    expect(detail('Tipo')).toHaveTextContent('Pago de deuda');
+  });
+
+  it('gives both reasons for one held and without a rate', async () => {
+    const { user } = await setup({ rates: {}, movements: [row('Doble', { status: 'held', currency: 'USD' })] });
+    const both = await movement('Doble');
+    expect(both).toHaveTextContent('Sin contar: retenido · falta la tasa del dólar');
+    await user.click(both);
+    expect(detail('Sin contar')).toHaveTextContent('Retenido · Falta la tasa del dólar');
+  });
+
+  /** As coming back to the app: everything is read again. */
+  const readAgain = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+
+  it('shows what a new read says while it is open', async () => {
+    const { db, user } = await setup({ movements: [row('Antes')] });
+    await user.click(await movement('Antes'));
+    const held = db.hold('fin_category_movements');
+    db.movements[0]!.merchant = 'Después';
+    await readAgain();
+    expect(screen.getByRole('dialog', { name: 'Antes' })).toBeInTheDocument();
+    await act(async () => held.stop());
+    expect(await screen.findByRole('dialog', { name: 'Después' })).toBeInTheDocument();
+  });
+
+  it('keeps the last it saw of a movement when the month changes under it', async () => {
+    const { db, user } = await setup({ movements: [row('Antes')] });
+    await user.click(await movement('Antes'));
+    db.movements[0]!.merchant = 'Después';
+    await readAgain();
+    await screen.findByRole('dialog', { name: 'Después' });
+
+    const held = db.hold('fin_category_movements');
+    vi.setSystemTime(new Date('2027-02-01T08:00:00-04:00'));
+    await readAgain();
+    await waitFor(() => expect(month()).toHaveTextContent('Febrero de 2027'));
+    // Loading, and then a month where it is not.
+    expect(screen.getByRole('dialog', { name: 'Después' })).toBeInTheDocument();
+    await act(async () => held.stop());
+    expect(await screen.findByText('Este mes no hay gastos en Comida.')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Después' })).toBeInTheDocument();
+  });
+
   it.each([false, true])('gives the focus back to its row (StrictMode: %s)', async (strict) => {
     const { user } = await setup(undefined, { strict });
     await user.click(await movement('Colmado Uno'));
@@ -369,6 +423,63 @@ describe('going in and out of a category', () => {
       },
     };
   }
+
+  /** jsdom lays nothing out: every row of the list is made to be at this height. */
+  function rowsAt(top: number) {
+    const real = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.matches('a.budget') ? new DOMRect(0, top, 300, 72) : real.call(this);
+    });
+    const brought = vi.fn();
+    // jsdom has no scrollIntoView to spy on.
+    Element.prototype.scrollIntoView = brought;
+    return brought;
+  }
+  afterEach(() => {
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it.each([
+    ['below the screen', 2000, 1],
+    ['above it', -500, 1],
+    ['in sight', 300, 0],
+  ])('brings the row it returns to into view only when it is %s', async (_, top, times) => {
+    const brought = rowsAt(top);
+    // As after reloading inside the category: how far down Inicio was is not known.
+    const { user } = await setup();
+    await user.click(inicio());
+    await waitFor(() => expect(main().getByRole('link', { name: /^Comida/ })).toHaveFocus());
+    expect(brought).toHaveBeenCalledTimes(times);
+  });
+
+  it('restores the position before it listens to the scroll again', async () => {
+    const scroll = scrolling();
+    const { user } = await setup(undefined, { path: '/' });
+    scroll.to(640);
+    await user.click(main().getByRole('link', { name: /^Comida/ }));
+    const listen = vi.spyOn(window, 'addEventListener');
+    scroll.asked.mockClear();
+    await user.click(inicio());
+
+    const at = listen.mock.calls.findIndex(([type]) => type === 'scroll');
+    expect(at).toBeGreaterThan(-1);
+    expect(scroll.asked).toHaveBeenCalledWith(0, 640);
+    expect(scroll.asked.mock.invocationCallOrder[0]!).toBeLessThan(listen.mock.invocationCallOrder[at]!);
+  });
+
+  it('starts at the top with focus on the heading also when going forward', async () => {
+    const scroll = scrolling();
+    const { user } = await setup(undefined, { path: '/' });
+    await user.click(main().getByRole('link', { name: /^Comida/ }));
+    await act(async () => window.history.back());
+    await waitFor(() => expect(heading()).toHaveTextContent('Inicio'));
+    scroll.asked.mockClear();
+
+    await act(async () => window.history.forward());
+    await waitFor(() => expect(heading()).toHaveTextContent('Comida'));
+    expect(heading()).toHaveFocus();
+    expect(scroll.asked).toHaveBeenLastCalledWith(0, 0);
+  });
 
   it.each([
     ['the link', async (user: ReturnType<typeof userEvent.setup>) => user.click(main().getByRole('link', { name: 'Inicio' }))],

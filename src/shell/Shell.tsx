@@ -12,9 +12,9 @@ const SECTIONS: { to: string; label: string; icon: IconName }[] = [
 ];
 
 /**
- * After following a link, starts the new screen at the top with focus on its heading. Coming
- * back to Inicio from a category, by whatever way, is returning: to where the list was, with
- * focus on the category.
+ * After following a link, and on entering a category however it is reached, starts the new
+ * screen at the top with focus on its heading. Coming back to Inicio from a category, by
+ * whatever way, is returning: to where the list was, with focus on the category.
  */
 function useScreenStart() {
   const { pathname } = useLocation();
@@ -22,29 +22,42 @@ function useScreenStart() {
   const previous = useRef(pathname);
   /** How far down Inicio was. */
   const homeScroll = useRef(0);
+  /** A screen waiting for its focus: the path it was returned from, or '' for a new one. */
+  const arrival = useRef<string | null>(null);
 
-  // A layout effect, so it stops listening before a shorter screen moves the scroll.
+  // One layout effect for the position and for listening to it: no scroll event fits in between,
+  // and it stops listening before a shorter screen moves the scroll.
   useLayoutEffect(() => {
+    const left = previous.current;
+    if (left !== pathname) {
+      previous.current = pathname;
+      const back = pathname === '/' && left.startsWith('/categoria/');
+      // Otherwise going back or forward keeps the browser's own position.
+      if (back || type === 'PUSH' || pathname.startsWith('/categoria/')) {
+        window.scrollTo(0, back ? homeScroll.current : 0);
+        arrival.current = back ? left : '';
+      }
+    }
     if (pathname !== '/') return;
     const keep = () => (homeScroll.current = window.scrollY);
+    keep();
     window.addEventListener('scroll', keep);
     return () => window.removeEventListener('scroll', keep);
-  }, [pathname]);
+  }, [pathname, type]);
 
+  // Later than the scroll: a sheet that goes with the old screen gives the focus away first.
   useEffect(() => {
-    const left = previous.current;
-    if (left === pathname) return;
-    previous.current = pathname;
-    const back = pathname === '/' && left.startsWith('/categoria/');
-    // Otherwise going back or forward keeps the browser's own position.
-    if (back || type === 'PUSH') {
-      window.scrollTo(0, back ? homeScroll.current : 0);
-      const row = back
-        ? [...document.querySelectorAll<HTMLElement>('main a')].find((a) => a.getAttribute('href')?.endsWith(left))
-        : undefined;
-      (row ?? document.querySelector<HTMLElement>('main h1'))?.focus({ preventScroll: true });
-    }
-    if (pathname === '/') homeScroll.current = window.scrollY;
+    const left = arrival.current;
+    if (left === null) return;
+    arrival.current = null;
+    const row = left
+      ? [...document.querySelectorAll<HTMLElement>('main a')].find((a) => a.getAttribute('href')?.endsWith(left))
+      : undefined;
+    (row ?? document.querySelector<HTMLElement>('main h1'))?.focus({ preventScroll: true });
+    if (!row) return;
+    // Where Inicio was is not always known, such as after reloading inside the category.
+    const { top, bottom } = row.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) row.scrollIntoView?.({ block: 'center' });
   }, [pathname, type]);
 }
 
