@@ -1,0 +1,403 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { StrictMode, useState } from 'react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider } from '@/auth/AuthProvider';
+import { createSafeStorage, createSessionGuard } from '@/auth/sessionGuard';
+import { AmountField, DayField, ErrorText, SaveButton } from '@/finance/fields';
+import { FinanceProvider, useFinance } from '@/finance/FinanceProvider';
+import { errorMessage } from '@/finance/messages';
+import { useSave } from '@/finance/useSave';
+import { Shell } from '@/shell/Shell';
+import { createFakeAuth, session } from '@/test/fakeAuth';
+import { createFakeDb } from '@/test/fakeDb';
+
+const SAVE_OFFLINE = 'Necesitas conexión para guardar cambios.';
+const LOAD_FAILED = 'No se pudieron cargar tus datos.';
+const SAVED_NOT_REFRESHED = 'Guardado, pero no se pudieron actualizar los números.';
+const REFRESH_FAILED = 'No se pudieron actualizar tus datos.';
+const MONTH_FAILED = 'No se pudo cargar ese mes. Inténtalo de nuevo.';
+const READS = ['fin_month_summary', 'fin_categories', 'fin_accounts', 'fin_account_endings', 'fin_account_balances'];
+
+const seed = () => ({
+  categories: [{ id: 'food', name: 'Comida', icon: 'cubiertos' }],
+  accounts: [{ id: 'wallet', name: 'Efectivo', kind: 'cash' }],
+  spent: { '2027-01-01|food': 100, '2026-12-01|food': 200, '2026-11-01|food': 300 },
+});
+
+type Finance = ReturnType<typeof useFinance>;
+let finance: Finance;
+
+function Probe() {
+  finance = useFinance();
+  return (
+    <>
+      <p>
+        {finance.month}: {finance.summary.spent} de {finance.summary.budget}
+      </p>
+      <p>saldo {finance.balances[0]?.balance ?? 'sin'}</p>
+      <BudgetForm />
+    </>
+  );
+}
+
+function BudgetForm() {
+  const { month } = useFinance();
+  const { busy, error, save } = useSave();
+  const [amount, setAmount] = useState('');
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(
+          (api) => api.setBudget('food', month, amount),
+          () => setAmount(''),
+        );
+      }}
+    >
+      <AmountField label="Presupuesto" currency="DOP" value={amount} onChange={setAmount} />
+      <ErrorText>{error}</ErrorText>
+      <SaveButton busy={busy}>Guardar</SaveButton>
+    </form>
+  );
+}
+
+function setup({ db = createFakeDb(seed()), signedIn = vi.fn(async () => true), strict = false } = {}) {
+  const auth = createFakeAuth(session, db);
+  const tree = (
+    <AuthProvider client={auth.client} sessions={createSessionGuard(createSafeStorage(), 'gastos-test')}>
+      <MemoryRouter>
+        <FinanceProvider client={db.client} userId="user-a" signedIn={signedIn}>
+          <Routes>
+            <Route element={<Shell />}>
+              <Route path="/" element={<Probe />} />
+            </Route>
+          </Routes>
+        </FinanceProvider>
+      </MemoryRouter>
+    </AuthProvider>
+  );
+  const view = render(strict ? <StrictMode>{tree}</StrictMode> : tree);
+  return { db, signedIn, user: userEvent.setup(), unmount: view.unmount };
+}
+
+const ready = () => screen.findByLabelText('Presupuesto');
+const becomeVisible = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+const offline = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2027-01-20T12:00:00-04:00'));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('loading', () => {
+  it('starts the account, then shows the current month', async () => {
+    const { db } = setup();
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando');
+    await ready();
+    expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
+    expect(db.names()).toEqual(['fin_start', ...READS]);
+    expect(finance.status).toBe('ready');
+    expect(finance.stale).toBe(false);
+    expect(finance.accounts).toEqual([
+      expect.objectContaining({ id: 'wallet', kind: 'cash', endings: [], hasUsdLine: false, limitDop: null, archived: false }),
+    ]);
+    expect(finance.categories).toEqual([{ id: 'food', name: 'Comida', icon: 'cubiertos', role: null, archived: false }]);
+  });
+
+  it('works when React mounts the effects twice', async () => {
+    setup({ strict: true });
+    await ready();
+    expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
+  });
+
+  it('offers to retry when loading fails', async () => {
+    const db = createFakeDb(seed());
+    db.fail('fin_month_summary');
+    const { user } = setup({ db });
+    expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_FAILED);
+    await user.click(screen.getByRole('button', { name: 'Volver a intentar' }));
+    await ready();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it.each(['fin_start', ...READS])('does not show half the data when %s fails', async (name) => {
+    const db = createFakeDb(seed());
+    db.fail(name, { code: '42501', message: 'permission denied' });
+    setup({ db });
+    expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_FAILED);
+  });
+
+  it('sends nothing as another account', async () => {
+    const { db } = setup({ signedIn: vi.fn(async () => false) });
+    expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_FAILED);
+    expect(db.calls).toEqual([]);
+  });
+
+  it('sends nothing once it is gone', async () => {
+    const db = createFakeDb(seed());
+    const start = db.hold('fin_start');
+    const { unmount } = setup({ db });
+    await waitFor(() => expect(start.waiting()).toBe(1));
+    unmount();
+    await act(async () => start.stop());
+    expect(db.names()).toEqual(['fin_start']);
+  });
+});
+
+describe('saving', () => {
+  it('shows the new numbers after a change', async () => {
+    const { db, user } = setup();
+    await user.type(await ready(), '500');
+    const before = db.calls.length;
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByText('2027-01-01: 100 de 500')).toBeInTheDocument();
+    expect(db.names(before)).toEqual(['fin_set_budget', ...READS]);
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue('');
+
+    await act(() => finance.run((api) => api.setBalance('wallet', 'DOP', '75.00')));
+    expect(screen.getByText('saldo 75')).toBeInTheDocument();
+  });
+
+  it('sends one request for two taps on save', async () => {
+    const db = createFakeDb(seed());
+    const { user } = setup({ db });
+    await user.type(await ready(), '500');
+    const held = db.hold('fin_set_budget');
+    await user.dblClick(screen.getByRole('button', { name: 'Guardar' }));
+    expect(screen.getByRole('button', { name: 'Guardando' })).toBeDisabled();
+    await act(async () => held.stop());
+    expect(db.names().filter((name) => name === 'fin_set_budget')).toHaveLength(1);
+  });
+
+  it('keeps the form and says so without a connection', async () => {
+    const { db, user } = setup();
+    await user.type(await ready(), '500');
+    const before = db.calls.length;
+    offline();
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(SAVE_OFFLINE);
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue('500');
+    expect(db.names(before)).toEqual([]);
+  });
+
+  it('keeps the form when the request fails on the way, without sending it again', async () => {
+    const { db, user } = setup();
+    await user.type(await ready(), '500');
+    db.fail('fin_set_budget');
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(SAVE_OFFLINE);
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue('500');
+    expect(db.names().filter((name) => name === 'fin_set_budget')).toHaveLength(1);
+  });
+
+  it('does not send a change as another account', async () => {
+    const { db, user, signedIn } = setup();
+    await user.type(await ready(), '500');
+    const before = db.calls.length;
+    signedIn.mockResolvedValue(false);
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(SAVE_OFFLINE);
+    expect(db.names(before)).toEqual([]);
+  });
+
+  it('reads again after a refusal, and says why', async () => {
+    const { db } = setup();
+    await ready();
+    db.fail('fin_set_budget', { code: 'P0001', message: 'not_found' });
+    const before = db.calls.length;
+    let result: unknown;
+    await act(async () => {
+      result = await finance.run((api) => api.setBudget('food', finance.month, '1'));
+    });
+    expect(result).toEqual({ ok: false, message: 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.' });
+    expect(db.names(before)).toEqual(['fin_set_budget', ...READS]);
+  });
+
+  it('says it saved when only reading the numbers again fails', async () => {
+    const { db, user } = setup();
+    await user.type(await ready(), '500');
+    db.fail('fin_account_balances');
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(SAVED_NOT_REFRESHED);
+    // Saved: the form is done, and nothing invites sending it again.
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue('');
+    expect(finance.stale).toBe(true);
+    expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(await screen.findByText('2027-01-01: 100 de 500')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(finance.stale).toBe(false);
+  });
+
+  it('still says it saved when a later read is the one that fails', async () => {
+    const db = createFakeDb(seed());
+    setup({ db });
+    await ready();
+    const held = db.hold('fin_month_summary');
+    let saved!: Promise<unknown>;
+    act(() => void (saved = finance.run((api) => api.setBudget('food', finance.month, '500'))));
+    await waitFor(() => expect(held.waiting()).toBe(1));
+    db.fail('fin_month_summary');
+    await becomeVisible();
+    await act(async () => held.stop());
+    expect(await saved).toEqual({ ok: true });
+    expect(screen.getByRole('alert')).toHaveTextContent(SAVED_NOT_REFRESHED);
+  });
+});
+
+describe('changing the month', () => {
+  it('changes the month and its numbers together', async () => {
+    const db = createFakeDb(seed());
+    setup({ db });
+    await ready();
+    const held = db.hold('fin_month_summary');
+    let result!: Promise<unknown>;
+    act(() => void (result = finance.setMonth('2026-12-01')));
+    await waitFor(() => expect(held.waiting()).toBe(1));
+    expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
+    await act(async () => held.stop());
+    expect(screen.getByText('2026-12-01: 200 de 0')).toBeInTheDocument();
+    expect(await result).toEqual({ ok: true });
+  });
+
+  it('ignores the answer of a month that is no longer on screen', async () => {
+    const db = createFakeDb(seed());
+    setup({ db });
+    await ready();
+    const held = db.hold('fin_month_summary');
+    let first!: Promise<unknown>;
+    act(() => void (first = finance.setMonth('2026-12-01')));
+    act(() => void finance.setMonth('2026-11-01'));
+    await waitFor(() => expect(held.waiting()).toBe(2));
+    await act(async () => held.release(1));
+    expect(screen.getByText('2026-11-01: 300 de 0')).toBeInTheDocument();
+    await act(async () => held.release(0));
+    expect(screen.getByText('2026-11-01: 300 de 0')).toBeInTheDocument();
+    expect(await first).toEqual({ ok: true });
+  });
+
+  it('keeps the month on screen when the new one cannot be read', async () => {
+    const { db } = setup();
+    await ready();
+    db.fail('fin_month_summary');
+    let result: unknown;
+    await act(async () => {
+      result = await finance.setMonth('2026-12-01');
+    });
+    expect(result).toEqual({ ok: false, message: MONTH_FAILED });
+    expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
+    expect(finance.stale).toBe(false);
+    // And a later refresh reads the month on screen, not the one that failed.
+    await becomeVisible();
+    expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
+  });
+
+  it('is not lost to a refresh or a save that happens meanwhile', async () => {
+    const db = createFakeDb(seed());
+    setup({ db });
+    await ready();
+    const held = db.hold('fin_month_summary');
+    act(() => void finance.setMonth('2026-12-01'));
+    await becomeVisible();
+    act(() => void finance.run((api) => api.setRate('2027-01-01', '60')));
+    await waitFor(() => expect(held.waiting()).toBe(3));
+    await act(async () => held.stop());
+    expect(screen.getByText('2026-12-01: 200 de 0')).toBeInTheDocument();
+  });
+});
+
+describe('coming back to the app', () => {
+  it('reads again', async () => {
+    const { db } = setup();
+    await ready();
+    const before = db.calls.length;
+    await becomeVisible();
+    expect(db.names(before)).toEqual(READS);
+  });
+
+  it('does nothing while hidden', async () => {
+    const { db } = setup();
+    await ready();
+    const before = db.calls.length;
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await becomeVisible();
+    expect(db.names(before)).toEqual([]);
+  });
+
+  it('keeps the data and says so when it cannot read', async () => {
+    const { db, user } = setup();
+    await ready();
+    db.fail('fin_categories');
+    await becomeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(REFRESH_FAILED);
+    expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
+    expect(finance.stale).toBe(true);
+    await user.click(screen.getByRole('button', { name: 'Actualizar' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('moves to the new month if the current one was on screen', async () => {
+    setup();
+    await ready();
+    vi.setSystemTime(new Date('2027-02-01T08:00:00-04:00'));
+    await becomeVisible();
+    expect(screen.getByText('2027-02-01: 0 de 0')).toBeInTheDocument();
+  });
+
+  it('stays on a month that was chosen', async () => {
+    setup();
+    await ready();
+    await act(() => finance.setMonth('2026-12-01'));
+    vi.setSystemTime(new Date('2027-02-01T08:00:00-04:00'));
+    await becomeVisible();
+    expect(screen.getByText('2026-12-01: 200 de 0')).toBeInTheDocument();
+  });
+});
+
+describe('messages', () => {
+  it.each([
+    ['not_found', 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.'],
+    ['ending_taken', 'Otra cuenta de ese banco ya usa esa terminación.'],
+    ['category_required', 'Esta categoría no se puede archivar: ahí van los préstamos.'],
+    ['kind_fixed', 'El tipo de cuenta no se puede cambiar. Archívala y crea otra.'],
+    ['no_usd_line', 'Esta tarjeta no tiene línea en dólares.'],
+    ['missing_value', 'No se pudo guardar. Inténtalo de nuevo en un momento.'],
+    ['constructor', 'No se pudo guardar. Inténtalo de nuevo en un momento.'],
+  ])('explains %s', (message, text) => expect(errorMessage({ code: 'P0001', message })).toBe(text));
+
+  it('knows a repeated category name from other repeats', () => {
+    const repeated = (index: string) => ({ code: '23505', message: `duplicate key value violates unique constraint "${index}"` });
+    expect(errorMessage(repeated('fin_categories_user_id_lower_idx'))).toBe('Ya tienes una categoría con ese nombre.');
+    expect(errorMessage(repeated('fin_account_endings_pkey'))).toBe(
+      'No se pudo guardar. Inténtalo de nuevo en un momento.',
+    );
+  });
+});
+
+describe('fields', () => {
+  it('asks for an amount with the decimal keyboard, naming the currency', () => {
+    render(<AmountField label="Límite" currency="USD" value="" onChange={() => {}} />);
+    const input = screen.getByLabelText('Límite');
+    expect(input).toHaveAttribute('inputmode', 'decimal');
+    expect(input).toHaveAccessibleDescription('US$');
+  });
+
+  it('offers no day or one of the 31', async () => {
+    const onChange = vi.fn();
+    render(<DayField label="Día de corte" value="" onChange={onChange} />);
+    const select = screen.getByLabelText('Día de corte');
+    expect([...select.querySelectorAll('option')].map((o) => o.value)).toEqual([
+      '',
+      ...Array.from({ length: 31 }, (_, i) => String(i + 1)),
+    ]);
+    await userEvent.setup().selectOptions(select, '31');
+    expect(onChange).toHaveBeenCalledWith('31');
+  });
+});

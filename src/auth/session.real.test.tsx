@@ -6,6 +6,7 @@ import { consumeAuthLink } from '@/auth/authLink';
 import { createSessionGuard } from '@/auth/sessionGuard';
 import { authStorageKey } from '@/auth/storageKey';
 import { createSupabaseClient } from '@/lib/supabase';
+import { fakeRest } from '@/test/fakeRest';
 
 // These tests run the real Supabase client against an in-memory storage and a fake server.
 
@@ -71,7 +72,7 @@ function fakeServer() {
           ? json(user('b'))
           : json({ code: 'bad_jwt', msg: 'expired' }, server.userStatus);
       }
-      return json({}, 404);
+      return fakeRest(address) ?? json({}, 404);
     }) as typeof fetch,
   };
   return server;
@@ -201,7 +202,9 @@ describe('recovery links', () => {
     const events = userEvent.setup();
     await events.type(screen.getByLabelText('Contraseña nueva'), 'test-password-2');
     await events.click(screen.getByRole('button', { name: 'Guardar contraseña' }));
-    await screen.findByRole('navigation');
+    // The screens are B's while A's session is the stored one, so nothing of A's is read for them.
+    await screen.findByText('No se pudieron cargar tus datos.');
+    expect(server.calls.filter((call) => call.includes('/rest/v1/'))).toEqual([]);
     expect(server.passwordChanges).toEqual([`Bearer ${jwt('b')}`]);
     expect(stored(storage)?.user.id).toBe('user-a');
   });

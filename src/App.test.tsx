@@ -189,17 +189,17 @@ describe('recovery link', () => {
   it('is left when another account takes over', async () => {
     const { emit } = await openRecovery();
     act(() => emit('SIGNED_IN', sessionFor('user-other')));
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
+    expect(await screen.findByRole('navigation')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(NOT_CHANGED);
   });
 
   it('does not change the password of another account', async () => {
     const { user, auth, updatePassword } = await openRecovery();
-    auth.getSession.mockResolvedValueOnce({ data: { session: sessionFor('user-other') }, error: null });
+    auth.getSession.mockResolvedValue({ data: { session: sessionFor('user-other') }, error: null });
     await user.type(screen.getByLabelText('Contraseña nueva'), 'test-password-2');
     await user.click(screen.getByRole('button', { name: 'Guardar contraseña' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(NOT_CHANGED);
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
+    expect(await screen.findByRole('navigation')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(NOT_CHANGED);
     expect(updatePassword).not.toHaveBeenCalled();
   });
 

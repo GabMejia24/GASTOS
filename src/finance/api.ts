@@ -1,0 +1,147 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type {
+  Account,
+  AccountInput,
+  AccountKind,
+  Balance,
+  Category,
+  CategoryMonth,
+  Currency,
+  MonthSummary,
+} from '@/finance/types';
+
+export type DataClient = Pick<SupabaseClient, 'from' | 'rpc'>;
+
+export type ApiError = { code: string; message: string };
+
+export interface FinanceApi {
+  start(): Promise<void>;
+  categories(): Promise<Category[]>;
+  accounts(): Promise<Account[]>;
+  balances(): Promise<Balance[]>;
+  summary(month: string): Promise<MonthSummary>;
+  saveCategory(c: { id: string | null; name: string; icon: string }): Promise<void>;
+  archiveCategory(id: string, archived: boolean): Promise<void>;
+  saveAccount(a: AccountInput): Promise<void>;
+  archiveAccount(id: string, archived: boolean): Promise<void>;
+  setBalance(accountId: string, currency: Currency, amount: string): Promise<void>;
+  setBudget(categoryId: string, month: string, amount: string): Promise<void>;
+  setRate(month: string, rate: string): Promise<void>;
+}
+
+type CategoryRow = { id: string; name: string; icon: string; role: 'debts' | null; archived_at: string | null };
+type AccountRow = {
+  id: string;
+  name: string;
+  bank: string;
+  kind: AccountKind;
+  has_usd_line: boolean;
+  limit_dop: number | null;
+  limit_usd: number | null;
+  closing_day: number | null;
+  payment_day: number | null;
+  note: string;
+  archived_at: string | null;
+};
+type EndingRow = { account_id: string; ending: string };
+type BalanceRow = { account_id: string; currency: Currency; balance: number; noted_at: string; missing_rate: boolean };
+type SummaryRow = Omit<MonthSummary, 'usdRate' | 'missingRate' | 'categories'> & {
+  usd_rate: number | null;
+  missing_rate: boolean;
+  categories: CategoryMonth[];
+};
+
+const ACCOUNT_COLUMNS =
+  'id, name, bank, kind, has_usd_line, limit_dop, limit_usd, closing_day, payment_day, note, archived_at';
+
+/**
+ * `alive` turns false once this account's screens are gone. From then on nothing is sent:
+ * the client would sign the request as whoever is signed in by now.
+ */
+export function createFinanceApi(client: DataClient, alive: () => boolean = () => true): FinanceApi {
+  async function send(request: PromiseLike<unknown>): Promise<unknown> {
+    // A query is only sent when awaited, so checking first is enough.
+    if (!alive()) throw { code: '', message: 'cancelled' } satisfies ApiError;
+    const { data, error } = (await request) as { data: unknown; error: ApiError | null };
+    if (error) throw { code: error.code ?? '', message: error.message } satisfies ApiError;
+    return data;
+  }
+
+  const rows = async <T>(request: PromiseLike<unknown>) => (await send(request)) as T[];
+  const call = async (name: string, args?: Record<string, unknown>) => {
+    await send(client.rpc(name, args));
+  };
+
+  return {
+    start: () => call('fin_start'),
+
+    async categories() {
+      const found = await rows<CategoryRow>(
+        client.from('fin_categories').select('id, name, icon, role, archived_at').order('position'),
+      );
+      return found.map(({ archived_at, ...category }) => ({ ...category, archived: archived_at !== null }));
+    },
+
+    async accounts() {
+      const [accounts, endings] = await Promise.all([
+        rows<AccountRow>(client.from('fin_accounts').select(ACCOUNT_COLUMNS).order('name')),
+        rows<EndingRow>(client.from('fin_account_endings').select('account_id, ending').order('ending')),
+      ]);
+      return accounts.map((row) => ({
+        id: row.id,
+        name: row.name,
+        bank: row.bank,
+        kind: row.kind,
+        endings: endings.filter((e) => e.account_id === row.id).map((e) => e.ending),
+        hasUsdLine: row.has_usd_line,
+        limitDop: row.limit_dop,
+        limitUsd: row.limit_usd,
+        closingDay: row.closing_day,
+        paymentDay: row.payment_day,
+        note: row.note,
+        archived: row.archived_at !== null,
+      }));
+    },
+
+    async balances() {
+      const found = await rows<BalanceRow>(client.rpc('fin_account_balances'));
+      return found.map((row) => ({
+        accountId: row.account_id,
+        currency: row.currency,
+        balance: row.balance,
+        notedAt: row.noted_at,
+        missingRate: row.missing_rate,
+      }));
+    },
+
+    async summary(month) {
+      const { usd_rate, missing_rate, ...rest } = (await send(
+        client.rpc('fin_month_summary', { p_month: month }),
+      )) as SummaryRow;
+      return { ...rest, usdRate: usd_rate, missingRate: missing_rate };
+    },
+
+    saveCategory: ({ id, name, icon }) => call('fin_save_category', { p_id: id, p_name: name, p_icon: icon }),
+    archiveCategory: (id, archived) => call('fin_archive_category', { p_id: id, p_archived: archived }),
+    saveAccount: (a) =>
+      call('fin_save_account', {
+        p_id: a.id,
+        p_name: a.name,
+        p_bank: a.bank,
+        p_kind: a.kind,
+        p_endings: a.endings,
+        p_has_usd_line: a.hasUsdLine,
+        p_limit_dop: a.limitDop,
+        p_limit_usd: a.limitUsd,
+        p_closing_day: a.closingDay,
+        p_payment_day: a.paymentDay,
+        p_note: a.note,
+      }),
+    archiveAccount: (id, archived) => call('fin_archive_account', { p_id: id, p_archived: archived }),
+    setBalance: (accountId, currency, amount) =>
+      call('fin_set_balance', { p_account: accountId, p_currency: currency, p_amount: amount }),
+    setBudget: (categoryId, month, amount) =>
+      call('fin_set_budget', { p_category: categoryId, p_month: month, p_amount: amount }),
+    setRate: (month, rate) => call('fin_set_rate', { p_month: month, p_rate: rate }),
+  };
+}

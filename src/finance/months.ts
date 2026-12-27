@@ -1,0 +1,44 @@
+// Months are 'YYYY-MM-01'. Only "now" depends on a time zone; the rest is done on the text.
+
+const TIME_ZONE = 'America/Santo_Domingo';
+
+const NAMES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+
+const today = new Intl.DateTimeFormat('en-US', {
+  timeZone: TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+function partsOf(now: Date) {
+  const parts = Object.fromEntries(today.formatToParts(now).map((part) => [part.type, part.value]));
+  return { month: `${parts.year}-${parts.month}-01`, day: Number(parts.day) };
+}
+
+const split = (month: string) => ({ year: Number(month.slice(0, 4)), index: Number(month.slice(5, 7)) - 1 });
+
+export const currentMonth = (now = new Date()): string => partsOf(now).month;
+
+export function addMonths(month: string, n: number): string {
+  const { year, index } = split(month);
+  const total = year * 12 + index + n;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, '0')}-01`;
+}
+
+export function monthName(month: string): string {
+  const { year, index } = split(month);
+  return `${NAMES[index]} de ${year}`;
+}
+
+/** Days left counting today, or null when the month is not the current one. */
+export function daysLeft(month: string, now = new Date()): number | null {
+  const current = partsOf(now);
+  if (month !== current.month) return null;
+  const { year, index } = split(month);
+  // Day 0 of the next month is the last of this one.
+  return new Date(Date.UTC(year, index + 1, 0)).getUTCDate() - current.day + 1;
+}

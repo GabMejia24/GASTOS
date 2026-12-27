@@ -1,0 +1,152 @@
+// The app's own calls against the real SQL: a wrong parameter or key name shows here.
+import { createClient } from '@supabase/supabase-js';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { createFinanceApi, type FinanceApi } from '../../src/finance/api.ts';
+import type { AccountInput } from '../../src/finance/types.ts';
+import { DEV_KEY, DEV_USER, startServer } from './devServer.ts';
+import { SEED_NOW } from './seed.ts';
+
+let server: Awaited<ReturnType<typeof startServer>>;
+let api: FinanceApi;
+
+beforeAll(async () => {
+  server = await startServer({ port: 0, fakeNow: SEED_NOW, seed: true });
+  const client = createClient(server.url, DEV_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error } = await client.auth.signInWithPassword({ email: DEV_USER.email, password: DEV_USER.password });
+  expect(error).toBeNull();
+  api = createFinanceApi(client);
+}, 60_000);
+afterAll(async () => {
+  await server.close();
+});
+
+const MONTH = '2027-01-01';
+const named = <T extends { name: string }>(list: T[], name: string) => list.find((item) => item.name === name)!;
+
+it('reads what the seed wrote', async () => {
+  await api.start();
+  const categories = await api.categories();
+  expect(categories).toHaveLength(9);
+  expect(categories[0]).toEqual({ id: expect.any(String), name: 'Comida', icon: 'cubiertos', role: null, archived: false });
+  expect(categories.at(-1)).toMatchObject({ name: 'Deudas', role: 'debts' });
+
+  const accounts = await api.accounts();
+  expect(accounts.map((a) => a.name)).toEqual(['Cuenta Uno', 'Efectivo', 'Tarjeta Dos', 'Tarjeta Uno']);
+  expect(named(accounts, 'Tarjeta Uno')).toEqual({
+    id: expect.any(String),
+    name: 'Tarjeta Uno',
+    bank: 'Banco Uno',
+    kind: 'credit',
+    endings: ['0042'],
+    hasUsdLine: true,
+    limitDop: 50000,
+    limitUsd: 1000,
+    closingDay: 15,
+    paymentDay: 5,
+    note: '',
+    archived: false,
+  });
+
+  const balances = await api.balances();
+  expect(balances).toHaveLength(5);
+  expect(balances[0]).toEqual({
+    accountId: expect.any(String),
+    currency: expect.stringMatching(/^(DOP|USD)$/),
+    balance: expect.any(Number),
+    notedAt: expect.stringMatching(/^2027-01-05T/),
+    missingRate: false,
+  });
+
+  const summary = await api.summary(MONTH);
+  expect(summary).toEqual({
+    month: MONTH,
+    usdRate: 60,
+    budget: 40000,
+    spent: expect.any(Number),
+    left: expect.any(Number),
+    income: 50000,
+    held: 1,
+    missingRate: false,
+    categories: expect.any(Array),
+  });
+  expect(summary.categories[0]).toEqual({
+    id: categories[0]!.id,
+    name: 'Comida',
+    icon: 'cubiertos',
+    archived: false,
+    budget: 10000,
+    spent: expect.any(Number),
+  });
+});
+
+it('saves and archives a category', async () => {
+  await api.saveCategory({ id: null, name: 'Mascotas', icon: 'corazon' });
+  const { id } = named(await api.categories(), 'Mascotas');
+  await api.saveCategory({ id, name: 'Animales', icon: 'hoja' });
+  expect(named(await api.categories(), 'Animales')).toMatchObject({ id, icon: 'hoja' });
+
+  await expect(api.saveCategory({ id: null, name: 'animales', icon: 'casa' })).rejects.toMatchObject({
+    code: '23505',
+    message: expect.stringContaining('fin_categories'),
+  });
+
+  await api.archiveCategory(id, true);
+  expect(named(await api.categories(), 'Animales').archived).toBe(true);
+  await api.archiveCategory(id, false);
+  expect(named(await api.categories(), 'Animales').archived).toBe(false);
+});
+
+it('saves and archives an account, and writes its balance', async () => {
+  const input: AccountInput = {
+    id: null,
+    name: 'Tarjeta Tres',
+    bank: 'Banco Tres',
+    kind: 'credit',
+    endings: ['0007', '0100'],
+    hasUsdLine: true,
+    limitDop: '999999999999.99',
+    limitUsd: '250.50',
+    closingDay: 31,
+    paymentDay: null,
+    note: 'Con "comillas", y coma',
+  };
+  await api.saveAccount(input);
+  const saved = named(await api.accounts(), 'Tarjeta Tres');
+  expect(saved).toEqual({ ...input, id: saved.id, limitDop: 999999999999.99, limitUsd: 250.5, archived: false });
+
+  await api.saveAccount({ ...input, id: saved.id, endings: [], limitDop: null, limitUsd: null, closingDay: null });
+  expect(named(await api.accounts(), 'Tarjeta Tres')).toMatchObject({
+    id: saved.id,
+    endings: [],
+    limitDop: null,
+    limitUsd: null,
+    closingDay: null,
+  });
+
+  await api.setBalance(saved.id, 'DOP', '-40.50');
+  await api.setBalance(saved.id, 'USD', '12.00');
+  const own = (await api.balances()).filter((b) => b.accountId === saved.id);
+  expect(own.map((b) => [b.currency, b.balance])).toEqual([
+    ['DOP', -40.5],
+    ['USD', 12],
+  ]);
+
+  await api.archiveAccount(saved.id, true);
+  expect(named(await api.accounts(), 'Tarjeta Tres').archived).toBe(true);
+  await api.archiveAccount(saved.id, false);
+  expect(named(await api.accounts(), 'Tarjeta Tres').archived).toBe(false);
+
+  await expect(api.saveAccount({ ...input, id: null, bank: 'Banco Uno', endings: ['0042'] })).rejects.toEqual({
+    code: 'P0001',
+    message: 'ending_taken',
+  });
+});
+
+it('sets a budget and the dollar rate', async () => {
+  const { id } = named(await api.categories(), 'Hogar');
+  await api.setBudget(id, MONTH, '1234.50');
+  await api.setRate(MONTH, '61.2575');
+  const summary = await api.summary(MONTH);
+  expect(summary.usdRate).toBe(61.2575);
+  expect(summary.categories.find((c) => c.id === id)!.budget).toBe(1234.5);
+});

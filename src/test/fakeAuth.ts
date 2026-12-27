@@ -1,6 +1,7 @@
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 import { vi } from 'vitest';
 import type { AuthClient } from '@/auth/AuthProvider';
+import { createFakeDb } from '@/test/fakeDb';
 
 type Listener = (event: AuthChangeEvent, session: Session | null) => void;
 
@@ -12,7 +13,7 @@ export function authError(name: string, code?: string, status?: number) {
 }
 
 /** In-memory stand-in for `supabase.auth`; it never touches the network. */
-export function createFakeAuth(initial: Session | null = null) {
+export function createFakeAuth(initial: Session | null = null, db = createFakeDb()) {
   const listeners = new Set<Listener>();
   let current = initial;
   const emit = (event: AuthChangeEvent, next: Session | null) => {
@@ -40,6 +41,6 @@ export function createFakeAuth(initial: Session | null = null) {
 
   const updatePassword = vi.fn(async (_: Session, __: string) => ({ error: null as unknown }));
 
-  const client = { auth: auth as unknown as AuthClient, updatePassword };
-  return { auth, emit, updatePassword, client };
+  const client = { auth: auth as unknown as AuthClient, updatePassword, ...db.client };
+  return { auth, emit, updatePassword, db, client };
 }

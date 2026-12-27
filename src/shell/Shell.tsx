@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { NavLink, Outlet, useLocation, useNavigationType } from 'react-router';
 import { useAuth } from '@/auth/AuthProvider';
 import { BAD_LINK, NOT_CHANGED } from '@/auth/messages';
+import { useFinance, useStaleNotice } from '@/finance/FinanceProvider';
 import { Icon, type IconName } from '@/ui/icons';
 
 const SECTIONS: { to: string; label: string; icon: IconName }[] = [
@@ -29,6 +30,8 @@ function useScreenStart() {
 export function Shell() {
   const { linkError, accountChanged, dismissNotices } = useAuth();
   const notice = accountChanged ? NOT_CHANGED : linkError ? BAD_LINK : null;
+  const { reload } = useFinance();
+  const staleNotice = useStaleNotice();
   useScreenStart();
   // A new section fades in.
   const section = useLocation().pathname.split('/')[1];
@@ -49,6 +52,14 @@ export function Shell() {
             <p role="alert">{notice}</p>
             <button className="link" type="button" onClick={dismissNotices}>
               Cerrar aviso
+            </button>
+          </div>
+        )}
+        {staleNotice && (
+          <div className="card notice">
+            <p role="alert">{staleNotice}</p>
+            <button className="link" type="button" onClick={() => void reload()}>
+              Actualizar
             </button>
           </div>
         )}

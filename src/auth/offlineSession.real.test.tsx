@@ -6,6 +6,7 @@ import { consumeAuthLink } from '@/auth/authLink';
 import { createSessionGuard } from '@/auth/sessionGuard';
 import { authStorageKey } from '@/auth/storageKey';
 import { createSupabaseClient } from '@/lib/supabase';
+import { fakeRest } from '@/test/fakeRest';
 
 // The real client, a fake server and a network that can be cut. Time passes on a fake clock.
 
@@ -36,7 +37,7 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       : json(session());
   }
   if (address.includes('/logout')) return new Response(null, { status: 204 });
-  return json({}, 404);
+  return fakeRest(address) ?? json({}, 404);
 }) as typeof fetch;
 
 function setOnline(value: boolean) {
@@ -90,29 +91,34 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+/** Still in the account, with nothing to show yet: the data could not be read. */
+function expectStillSignedIn() {
+  expect(screen.getByText('No se pudieron cargar tus datos.')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Correo')).not.toBeInTheDocument();
+  expect(screen.queryByText('Cargando')).not.toBeInTheDocument();
+  expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+}
+
 describe('opening without a connection with the access expired', () => {
-  it('shows the app, also after the client gives up refreshing', async () => {
+  it('stays signed in, also after the client gives up refreshing', async () => {
     await usedAndClosed();
     setOnline(false);
     open();
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
+    await pass(0);
+    expectStillSignedIn();
     await pass(120_000);
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Correo')).not.toBeInTheDocument();
-    expect(screen.queryByText('Cargando')).not.toBeInTheDocument();
-    expect(localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+    expectStillSignedIn();
   });
 
   it('does not hang on "Cargando" when the device believes it is online', async () => {
     await usedAndClosed();
     network.up = false;
     open();
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
     await pass(120_000);
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
+    expectStillSignedIn();
   });
 
-  it('refreshes when the network is back', async () => {
+  it('refreshes when the network is back, and then loads on retrying', async () => {
     await usedAndClosed();
     setOnline(false);
     open();
@@ -121,7 +127,9 @@ describe('opening without a connection with the access expired', () => {
     setOnline(true);
     await pass(120_000);
     expect(network.calls.some((call) => call.includes('grant_type=refresh_token'))).toBe(true);
-    expect(screen.getByRole('navigation')).toBeInTheDocument();
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(screen.getByRole('button', { name: 'Volver a intentar' }));
+    expect(await screen.findByRole('navigation')).toBeInTheDocument();
   });
 
   it('leaves once the server rejects the refresh', async () => {
@@ -137,9 +145,11 @@ describe('opening without a connection with the access expired', () => {
   });
 
   it('does not bring back a session that was signed out', async () => {
-    await usedAndClosed();
-    setOnline(false);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(session()));
     open();
+    await screen.findByRole('navigation');
+    setOnline(false);
+    await pass(2 * 3_600_000);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole('link', { name: 'Ajustes' }));
     await user.click(screen.getByRole('button', { name: 'Salir de la sesión' }));
