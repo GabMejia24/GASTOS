@@ -24,7 +24,7 @@ function Start() {
 
   return (
     <div className="card stack start">
-      <p>Empieza con las categorías más comunes, como comida y transporte. Luego puedes cambiarlas.</p>
+      <p>Empieza con categorías comunes, como comida y transporte; luego puedes cambiarlas.</p>
       <ErrorText>{error}</ErrorText>
       <button className="button large" type="button" disabled={busy} onClick={() => void save((api) => api.start())}>
         {busy ? 'Guardando' : 'Empezar'}
