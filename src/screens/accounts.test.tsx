@@ -542,6 +542,16 @@ describe('balances', () => {
     expect(field('Lo que tienes ahora')).toHaveValue(typed.replace(/[-−]/, ''));
   });
 
+  it('still refuses "10-5" after the sign button', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Corregir saldo de Cuenta Uno'));
+    await type(user, 'Lo que tienes ahora', '10-5');
+    await user.click(button('Cambiar el signo'));
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent(AMOUNT_PROBLEM);
+    expect(sent(db, 'fin_set_balance')).toHaveLength(0);
+  });
+
   it('does not change the sign while saving', async () => {
     const { db, user } = await setup();
     await user.click(button('Corregir saldo de Cuenta Uno'));

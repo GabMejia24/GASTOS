@@ -23,6 +23,14 @@ $env:SEED = '1'
 npm run dev:db
 ```
 
+Para volver a arrancarlo vacío en la misma terminal, quita las variables antes: `Remove-Item Env:SEED` (y `Remove-Item Env:FAKE_NOW` si la usaste).
+
+```powershell
+Remove-Item Env:SEED
+# Solo si usaste FAKE_NOW:
+# Remove-Item Env:FAKE_NOW
+```
+
 Muestra el correo y la clave de la cuenta de prueba. Con `SEED=1`, "hoy" es el 20 de enero de 2027 a las 12:00 de Santo Domingo; `$env:FAKE_NOW` elige otro momento, por ejemplo `'2027-03-10T12:00:00-04:00'`.
 
 En otra terminal, arranca la app apuntando a ese servidor (estas variables mandan sobre `.env.local` solo en esa terminal):

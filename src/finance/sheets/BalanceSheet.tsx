@@ -8,6 +8,9 @@ import { Sheet } from '@/ui/Sheet';
 
 type Props = { account: Account; currency: Currency; onClose: () => void };
 
+const LEADING_MINUS = /^(\s*)[-−]/;
+const AFTER_SYMBOL_MINUS = /^(\s*(?:RD|US)\$\s*)[-−]/;
+
 /** A new balance as of now, for one currency of an account. */
 export function BalanceSheet({ account, currency, onClose }: Props) {
   const { balances } = useFinance();
@@ -39,9 +42,13 @@ export function BalanceSheet({ account, currency, onClose }: Props) {
     setAnnounced('');
   }
 
-  // A minus may come before or after the currency symbol.
+  // A minus may come first or right after the currency symbol; any other minus is left for the parser to refuse.
   function flip() {
-    const next = /[-−]/.test(amount) ? amount.replace(/[-−]/g, '') : `−${amount}`;
+    const next = LEADING_MINUS.test(amount)
+      ? amount.replace(LEADING_MINUS, '$1')
+      : AFTER_SYMBOL_MINUS.test(amount)
+        ? amount.replace(AFTER_SYMBOL_MINUS, '$1')
+        : `−${amount}`;
     setAmount(next);
     setAnnounced(`Ahora dice ${next}`);
   }

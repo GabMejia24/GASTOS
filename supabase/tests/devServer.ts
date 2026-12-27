@@ -1,8 +1,9 @@
 // Local stand-in for Supabase, to try the app without the real project:
 //   npm run dev:db        (FAKE_NOW=2027-03-10T12:00:00-04:00 to move "today")
 // SEED=1 starts the test account with made-up accounts, budgets and movements.
-// PGlite with the real migrations, and only the routes the app uses. Every request runs
-// as anon or authenticated with its claims, so grants and RLS are the real ones.
+// PGlite with the real migrations. Every request runs as anon or authenticated with its claims,
+// so grants and RLS are the real ones. Writes to tables are kept only so that an attempt gets
+// the real 42501 refusal; of the account routes, only sign in, refresh and sign out work.
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { PGlite, Transaction } from '@electric-sql/pglite';

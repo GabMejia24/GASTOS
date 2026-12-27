@@ -88,7 +88,7 @@ it('answers the summary of the demo month', async () => {
     // The nine categories, and what has none apart.
     expect(january.categories.filter((c) => c.id !== null)).toHaveLength(9);
     expect(january.categories.filter((c) => c.id === null)).toHaveLength(1);
-    expect(january.spent).toBeGreaterThan(0);
+    expect(january).toMatchObject({ spent: 24200, left: 15800, income: 50000 });
     expect(january.categories.some((c) => c.id !== null && c.spent > c.budget)).toBe(true);
     expect(january).toMatchObject({ held: 1, missing_rate: false, usd_rate: 60 });
     expect((await summary('2026-12-01')).spent).toBeGreaterThan(0);

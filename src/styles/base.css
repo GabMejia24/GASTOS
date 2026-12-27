@@ -841,18 +841,6 @@ h3 {
   overflow-wrap: anywhere;
 }
 
-.row-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  margin-left: auto;
-}
-
-.list-card {
-  padding: 0 16px;
-  border-radius: var(--radius-card);
-  background: var(--sheet);
-}
-
 .rows li > .button {
   margin: 0 0 0 auto;
 }
