@@ -12,11 +12,33 @@ Node 24.15 o posterior de la serie 24.
 2. Copia `.env.example` como `.env.local` y completa los valores.
 3. `npm run dev`
 
+## Probar en local, sin Supabase
+
+Un servidor de prueba hace de Supabase en tu equipo, con las mismas migraciones y permisos. Los datos viven en memoria y se pierden al detenerlo.
+
+En una terminal de PowerShell, arranca el servidor con datos inventados:
+
+```powershell
+$env:SEED = '1'
+npm run dev:db
+```
+
+Muestra el correo y la clave de la cuenta de prueba. Con `SEED=1`, "hoy" es el 20 de enero de 2027 a las 12:00 de Santo Domingo; `$env:FAKE_NOW` elige otro momento, por ejemplo `'2027-03-10T12:00:00-04:00'`.
+
+En otra terminal, arranca la app apuntando a ese servidor (estas variables mandan sobre `.env.local` solo en esa terminal):
+
+```powershell
+$env:VITE_SUPABASE_URL = 'http://127.0.0.1:54330'
+$env:VITE_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_local_test'
+npm run dev
+```
+
 ## Comandos
 
 | Comando | Qué hace |
 |---|---|
 | `npm run dev` | Servidor de desarrollo |
+| `npm run dev:db` | Servidor de prueba que hace de Supabase (puerto 54330) |
 | `npm run build` | Compila en `dist/` (incluye `404.html` para GitHub Pages) |
 | `npm run preview` | Sirve la compilación |
 | `npm run typecheck` | Revisa los tipos |
