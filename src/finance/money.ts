@@ -31,9 +31,16 @@ export function parseAmount(
   return minus && amount !== '0.00' ? `-${amount}` : amount;
 }
 
-/** Only shows: the numbers come already calculated. */
-export function formatMoney(value: number, currency: Currency = 'DOP'): string {
+/** A number as an amount field takes it, without the symbol: '1,234.50'. */
+export function amountText(value: number): string {
   const absolute = Math.abs(value).toFixed(2);
   const sign = value < 0 && absolute !== '0.00' ? '−' : '';
-  return `${sign}${SYMBOLS[currency]} ${absolute.replace(/\B(?=(\d{3})+\.)/g, ',')}`;
+  return `${sign}${absolute.replace(/\B(?=(\d{3})+\.)/g, ',')}`;
+}
+
+/** Only shows: the numbers come already calculated. */
+export function formatMoney(value: number, currency: Currency = 'DOP'): string {
+  const text = amountText(value);
+  const sign = text.startsWith('−') ? '−' : '';
+  return `${sign}${SYMBOLS[currency]} ${text.slice(sign.length)}`;
 }

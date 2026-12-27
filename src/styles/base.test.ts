@@ -2,12 +2,14 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 let base = '';
 let tokens = '';
+let home = '';
 
 // Vitest empties CSS imports, so read the files. Typed by hand to keep Node types out of the app.
 beforeAll(async () => {
   const fs = await vi.importActual<{ readFileSync: (path: string, encoding: 'utf8') => string }>('node:fs');
   base = fs.readFileSync('src/styles/base.css', 'utf8').replaceAll('\r', '');
   tokens = fs.readFileSync('src/styles/tokens.css', 'utf8');
+  home = fs.readFileSync('src/styles/home.css', 'utf8').replaceAll('\r', '');
 });
 
 type Rgba = [number, number, number, number];
@@ -41,8 +43,8 @@ function contrast(a: Rgba, b: Rgba) {
   return (light! + 0.05) / (dark! + 0.05);
 }
 
-const rule = (selector: string) =>
-  base.match(new RegExp(`(?:^|\\n)\\s*${selector.replace(/[.[\]()*+?^$|]/g, '\\$&')} \\{([^}]*)\\}`))![1]!;
+const rule = (selector: string, css = base) =>
+  css.match(new RegExp(`(?:^|\\n)\\s*${selector.replace(/[.[\]()*+?^$|]/g, '\\$&')} \\{([^}]*)\\}`))![1]!;
 
 describe('text contrast', () => {
   it.each([
@@ -95,6 +97,12 @@ describe('base styles', () => {
 
   it('takes colours only from the tokens', () => {
     expect(base).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
+  });
+
+  it('keeps Inicio to the tokens, without red, and with targets of at least 44px', () => {
+    expect(home).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|--seal|--link/i);
+    expect(rule('.months button', home)).toMatch(/width: 44px;\s*height: 44px/);
+    expect(rule('.budget', home)).toContain('min-height: 72px');
   });
 
   it('uses the system type with Inter as its stand-in', () => {

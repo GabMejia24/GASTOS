@@ -1,0 +1,142 @@
+/* Inicio: the month, what is left and each category. */
+
+.months {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.months h2 {
+  min-width: 0;
+  font-size: 1.25rem;
+  letter-spacing: -0.015em;
+  text-align: center;
+}
+
+.months button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--sheet);
+  font-size: 22px;
+}
+
+.page > .months + .message {
+  margin-top: 12px;
+}
+
+.page > .figure {
+  margin-top: 14px;
+  padding: 24px 18px;
+  text-align: center;
+}
+
+.figure span {
+  display: block;
+  color: var(--muted);
+}
+
+.figure strong {
+  display: block;
+  margin: 4px 0;
+  font-family: var(--font-title);
+  /* The viewport limit keeps millions on one line on a phone. */
+  font-size: min(2.5rem, 8.5vw);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.figure strong.long {
+  font-size: min(1.75rem, 6vw);
+}
+
+.page > .home-notice {
+  margin-top: 12px;
+}
+
+.home-notice .link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+}
+
+.budgets {
+  margin: 22px 0 0;
+  padding: 0 16px;
+  border-radius: var(--radius-card);
+  background: var(--sheet);
+  list-style: none;
+}
+
+.budgets li + li {
+  border-top: 1px solid var(--line);
+}
+
+.budget {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 72px;
+  padding: 13px 0;
+  text-align: left;
+}
+
+.budget-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-width: 0;
+}
+
+.budget .name {
+  font-weight: 600;
+}
+
+.amounts {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* An amount goes whole to the next line, never split after its currency. */
+.amounts span {
+  white-space: nowrap;
+}
+
+.bar {
+  height: 8px;
+  margin-top: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--tile);
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+  transition: width var(--motion-slow) var(--ease);
+}
+
+.excess {
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+
+/* Rows dim when pressed: shrinking something this wide looks like a jump. */
+button.budget:active {
+  opacity: 0.6;
+  transform: none;
+}

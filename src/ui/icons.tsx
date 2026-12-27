@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-// Line icons: the ones to pick for a category, and the three of the navigation.
+// Line icons: the ones to pick for a category, and those of the navigation.
 // Each keeps its own viewBox and stroke width.
 
 interface IconDef {
@@ -357,6 +357,16 @@ const ICONS = {
       <path d="M12 3l2.700 5.700 6.100.8-4.500 4.300 1.100 6.200L12 17l-5.400 3 1.100-6.200L3.200 9.500l6.100-.8z" />
       </>
     ),
+  },
+  navAnterior: {
+    viewBox: '0 0 24 24',
+    strokeWidth: 2,
+    body: <path d="M15 5l-7 7 7 7" />,
+  },
+  navSiguiente: {
+    viewBox: '0 0 24 24',
+    strokeWidth: 2,
+    body: <path d="M9 5l7 7-7 7" />,
   },
   navInicio: {
     viewBox: '0 0 22 22',

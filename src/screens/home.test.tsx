@@ -1,0 +1,264 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
+import { AMOUNT_PROBLEM } from '@/finance/money';
+import { createFakeAuth, session } from '@/test/fakeAuth';
+import { createFakeDb, type Seed } from '@/test/fakeDb';
+
+const config = { ok: true, url: 'https://example.supabase.co', key: 'test-key' } as const;
+const JANUARY = '2027-01-01';
+
+const CATEGORIES = [
+  { id: 'food', name: 'Comida', icon: 'cubiertos' },
+  { id: 'ride', name: 'Transporte', icon: 'maletin' },
+];
+const seed = (more: Seed = {}): Seed => ({
+  categories: CATEGORIES,
+  budgets: { [`${JANUARY}|food`]: 1000 },
+  spent: { [`${JANUARY}|food`]: 550 },
+  ...more,
+});
+
+async function setup(more?: Seed) {
+  const db = createFakeDb(seed(more));
+  const auth = createFakeAuth(session, db);
+  render(<App config={config} client={auth.client} />);
+  await screen.findByRole('navigation');
+  return { db, user: userEvent.setup() };
+}
+
+/** The large figure with the words before it. */
+const figure = (words: string) => screen.getByText(words).parentElement!;
+// The month is the first of its level: an open sheet has its title after it.
+const month = () => screen.getAllByRole('heading', { level: 2 })[0]!;
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+const previous = () => button('Mes anterior');
+const next = () => button('Mes siguiente');
+const dialog = () => screen.queryByRole('dialog');
+const budgetCalls = (db: ReturnType<typeof createFakeDb>) => db.calls.filter((c) => c.name === 'fin_set_budget');
+
+async function fill(user: ReturnType<typeof userEvent.setup>, value: string) {
+  const field = screen.getByLabelText('Presupuesto');
+  await user.clear(field);
+  if (value) await user.type(field, value);
+  await user.click(button('Guardar'));
+}
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2027-01-20T12:00:00-04:00'));
+});
+afterEach(() => vi.useRealTimers());
+
+describe('the month', () => {
+  it('says what is left, of how much and for how many days', async () => {
+    await setup();
+    expect(month()).toHaveTextContent('Enero de 2027');
+    expect(figure('Te quedan')).toHaveTextContent('Te quedan RD$ 450.00');
+    expect(screen.getByText('de RD$ 1,000.00 · 12 días')).toBeInTheDocument();
+  });
+
+  it('says one day on the last one', async () => {
+    vi.setSystemTime(new Date('2027-01-31T23:00:00-04:00'));
+    await setup();
+    expect(screen.getByText('de RD$ 1,000.00 · 1 día')).toBeInTheDocument();
+  });
+
+  it('says by how much a budget was exceeded', async () => {
+    await setup({ spent: { [`${JANUARY}|food`]: 1040 } });
+    expect(figure('Te pasaste por')).toHaveTextContent('Te pasaste por RD$ 40.00');
+    const row = button('Comida: RD$ 1,040.00 de RD$ 1,000.00, te pasaste por RD$ 40.00');
+    expect(row).toHaveTextContent('Te pasaste por RD$ 40.00');
+    expect(row.querySelector<HTMLElement>('.bar > span')!.style.width).toBe('100%');
+  });
+
+  it('says what was spent when there is no budget at all', async () => {
+    await setup({ budgets: {} });
+    expect(figure('Llevas gastado')).toHaveTextContent('Llevas gastado RD$ 550.00');
+    expect(screen.getByText('Ponle un presupuesto a cada categoría para ver cuánto te queda.')).toBeInTheDocument();
+    expect(button('Comida: RD$ 550.00, sin presupuesto').querySelector('.bar')).toBeNull();
+  });
+
+  it('shows each category with its budget and a decorative bar', async () => {
+    await setup();
+    const bar = button('Comida: RD$ 550.00 de RD$ 1,000.00').querySelector('.bar')!;
+    expect(bar).toHaveAttribute('aria-hidden', 'true');
+    expect(bar.querySelector<HTMLElement>('span')!.style.width).toBe('55%');
+  });
+
+  it('mentions what is not being counted', async () => {
+    await setup({ held: 1 });
+    expect(screen.getByText('1 movimiento sin contar')).toBeInTheDocument();
+  });
+
+  it('counts several of them in plural', async () => {
+    await setup({ held: 2 });
+    expect(screen.getByText('2 movimientos sin contar')).toBeInTheDocument();
+  });
+
+  it('asks for the rate when there are dollars without one', async () => {
+    await setup({ missingRate: true });
+    expect(screen.getByRole('link', { name: 'Escribe la tasa del dólar' })).toHaveAttribute('href', '/ajustes');
+  });
+
+  it('keeps quiet when nothing is missing', async () => {
+    await setup();
+    expect(screen.queryByText(/sin contar/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Escribe la tasa del dólar' })).not.toBeInTheDocument();
+  });
+
+  it('goes to the previous month and back, not beyond the current one', async () => {
+    const { db, user } = await setup();
+    expect(next()).toBeDisabled();
+
+    const held = db.hold('fin_month_summary');
+    await user.click(previous());
+    expect(previous()).toBeDisabled();
+    expect(next()).toBeDisabled();
+    await act(async () => held.stop());
+
+    expect(month()).toHaveTextContent('Diciembre de 2026');
+    expect(figure('Gastaste')).toHaveTextContent('Gastaste RD$ 0.00');
+    expect(previous()).toBeEnabled();
+    await user.click(next());
+    await waitFor(() => expect(month()).toHaveTextContent('Enero de 2027'));
+    expect(next()).toBeDisabled();
+  });
+
+  it('speaks of a past month in the past', async () => {
+    const { user } = await setup({ budgets: { '2026-12-01|food': 800 }, spent: { '2026-12-01|food': 300 } });
+    await user.click(previous());
+    await waitFor(() => expect(month()).toHaveTextContent('Diciembre de 2026'));
+    expect(figure('Te quedaron')).toHaveTextContent('Te quedaron RD$ 500.00');
+    expect(screen.getByText('de RD$ 800.00', { selector: 'p' })).toBeInTheDocument();
+  });
+
+  it('says when a month could not be loaded, and stays', async () => {
+    const { db, user } = await setup();
+    db.fail('fin_month_summary');
+    await user.click(previous());
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar ese mes. Inténtalo de nuevo.');
+    expect(month()).toHaveTextContent('Enero de 2027');
+    await user.click(previous());
+    await waitFor(() => expect(month()).toHaveTextContent('Diciembre de 2026'));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('offers to start when there are no categories', async () => {
+    const { db, user } = await setup({ categories: [], budgets: {}, spent: {} });
+    await user.click(button('Empezar'));
+    expect(db.names()).toContain('fin_start');
+  });
+
+  it('says why it could not start', async () => {
+    const { db, user } = await setup({ categories: [], budgets: {}, spent: {} });
+    db.fail('fin_start');
+    await user.click(button('Empezar'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No sabemos si se guardó.');
+  });
+});
+
+describe('budgets', () => {
+  it('changes a budget from its category', async () => {
+    const { db, user } = await setup();
+    await user.click(button(/^Comida/));
+    expect(screen.getByRole('dialog', { name: 'Comida' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue('1,000.00');
+    expect(screen.getByText('Vale para enero de 2027 y los siguientes.')).toBeInTheDocument();
+
+    await fill(user, '1200');
+    expect(budgetCalls(db)).toEqual([
+      { name: 'fin_set_budget', args: { p_category: 'food', p_month: JANUARY, p_amount: '1200.00' } },
+    ]);
+    await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+    expect(figure('Te quedan')).toHaveTextContent('RD$ 650.00');
+  });
+
+  it('starts empty without a budget, and saves an empty field as zero', async () => {
+    const { db, user } = await setup();
+    await user.click(button(/^Transporte/));
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue('');
+    await fill(user, '');
+    expect(budgetCalls(db)[0]!.args).toMatchObject({ p_category: 'ride', p_amount: '0.00' });
+    await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+  });
+
+  it.each(['1.234,50', 'US$ 20'])('does not save an amount it cannot read: %s', async (typed) => {
+    const { db, user } = await setup();
+    await user.click(button(/^Comida/));
+    await fill(user, typed);
+    expect(screen.getByRole('alert')).toHaveTextContent(AMOUNT_PROBLEM);
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue(typed);
+    expect(budgetCalls(db)).toHaveLength(0);
+  });
+
+  it('saves in the month it was opened in, even if the month on screen changes', async () => {
+    const { db, user } = await setup();
+    await user.click(button(/^Comida/));
+    vi.setSystemTime(new Date('2027-02-01T08:00:00-04:00'));
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(month()).toHaveTextContent('Febrero de 2027'));
+
+    expect(screen.getByText('Vale para enero de 2027 y los siguientes.')).toBeInTheDocument();
+    await fill(user, '900');
+    expect(budgetCalls(db)[0]!.args).toMatchObject({ p_month: JANUARY });
+  });
+
+  it('cannot be closed while it saves', async () => {
+    const { db, user } = await setup();
+    await user.click(button(/^Comida/));
+    const held = db.hold('fin_set_budget');
+    await fill(user, '900');
+    const sheet = screen.getByRole<HTMLDialogElement>('dialog');
+
+    expect(button('Cerrar')).toBeDisabled();
+    fireEvent.click(sheet);
+    await user.keyboard('{Escape}');
+    expect(dialog()).toBeInTheDocument();
+    // A browser may close a dialog despite a refused cancel: it is opened again.
+    sheet.open = false;
+    fireEvent(sheet, new Event('close'));
+    expect(sheet.open).toBe(true);
+
+    await act(async () => held.stop());
+    await waitFor(() => expect(dialog()).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ['the button', async (user: ReturnType<typeof userEvent.setup>) => user.click(button('Cerrar'))],
+    ['Escape', async (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
+    ['the backdrop', async () => void fireEvent.click(screen.getByRole('dialog'))],
+  ])('closes with %s when nothing is being saved', async (_, close) => {
+    const { user } = await setup();
+    await user.click(button(/^Comida/));
+    await close(user);
+    expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it('forgets a sheet the browser closed by itself', async () => {
+    const { user } = await setup();
+    await user.click(button(/^Comida/));
+    const sheet = screen.getByRole<HTMLDialogElement>('dialog');
+    sheet.open = false;
+    fireEvent(sheet, new Event('close'));
+    expect(document.querySelector('dialog')).toBeNull();
+  });
+
+  it('does not open a budget for spending without category', async () => {
+    await setup({ spent: { [`${JANUARY}|null`]: 75 } });
+    expect(screen.getByText('Sin categoría')).toBeInTheDocument();
+    expect(screen.getByText('RD$ 75.00')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Sin categoría/ })).not.toBeInTheDocument();
+  });
+
+  it('shows an archived category without letting it be changed', async () => {
+    await setup({
+      categories: [...CATEGORIES, { id: 'old', name: 'Antigua', icon: 'caja', archived_at: '2027-01-02T00:00:00Z' }],
+      spent: { [`${JANUARY}|old`]: 20 },
+    });
+    expect(screen.getByText('Antigua')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Antigua/ })).not.toBeInTheDocument();
+  });
+});

@@ -2,8 +2,8 @@ import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { ICON_NAMES, Icon } from './icons';
 
-// Los 37 iconos para elegir y los 3 de navegación.
-const ICON_COUNT = 40;
+// Los 37 iconos para elegir y los 5 de navegación (secciones y meses).
+const ICON_COUNT = 42;
 
 describe('Icon', () => {
   it('lista todos los iconos', () => {

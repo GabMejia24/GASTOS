@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AMOUNT_PROBLEM, formatMoney, parseAmount } from '@/finance/money';
+import { amountText, AMOUNT_PROBLEM, formatMoney, parseAmount } from '@/finance/money';
 
 describe('parseAmount', () => {
   it.each([
@@ -67,4 +67,16 @@ describe('formatMoney', () => {
     [1234567.891, 'DOP', 'RD$ 1,234,567.89'],
     [999, 'DOP', 'RD$ 999.00'],
   ] as const)('shows %s %s as %s', (value, currency, text) => expect(formatMoney(value, currency)).toBe(text));
+});
+
+describe('amountText', () => {
+  it.each([
+    [0, '0.00'],
+    [1234.5, '1,234.50'],
+    [-1234.5, '−1,234.50'],
+    [-0.001, '0.00'],
+  ])('writes %s as a field takes it', (value, text) => {
+    expect(amountText(value)).toBe(text);
+    expect(parseAmount(text, { negative: true })).not.toBeNull();
+  });
 });

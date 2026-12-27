@@ -15,6 +15,10 @@ export type Seed = {
   endings?: Row[];
   /** What each category spent in a month, by `${month}|${categoryId}`. */
   spent?: Record<string, number>;
+  /** Budgets already written, by the same key. */
+  budgets?: Record<string, number>;
+  held?: number;
+  missingRate?: boolean;
 };
 
 export const CONNECTION_ERROR: DbError = { code: '', message: 'TypeError: Failed to fetch' };
@@ -36,7 +40,10 @@ export function createFakeDb(seed: Seed = {}) {
     })),
     fin_account_endings: [...(seed.endings ?? [])],
   };
-  const budgets: { category: string; month: string; amount: number }[] = [];
+  const budgets = Object.entries(seed.budgets ?? {}).map(([key, amount]) => {
+    const [month, category] = key.split('|') as [string, string];
+    return { category, month, amount };
+  });
   const rates: { month: string; rate: number }[] = [];
   const balances: Row[] = [];
   let ids = 0;
@@ -96,13 +103,17 @@ export function createFakeDb(seed: Seed = {}) {
 
   function summary(month: string) {
     const categories = tables.fin_categories!.map((c) => ({
-      id: c.id,
+      id: c.id as string | null,
       name: c.name,
       icon: c.icon,
       archived: c.archived_at !== null,
       budget: latest(budgets.filter((b) => b.category === c.id), month)?.amount ?? 0,
       spent: seed.spent?.[`${month}|${String(c.id)}`] ?? 0,
-    }));
+    })).filter((c) => !c.archived || c.budget > 0 || c.spent !== 0);
+    const loose = seed.spent?.[`${month}|null`];
+    if (loose !== undefined) {
+      categories.push({ id: null, name: 'Sin categoría', icon: 'estrella', archived: false, budget: 0, spent: loose });
+    }
     const budget = categories.reduce((sum, c) => sum + c.budget, 0);
     const spent = categories.reduce((sum, c) => sum + c.spent, 0);
     return {
@@ -112,8 +123,8 @@ export function createFakeDb(seed: Seed = {}) {
       spent,
       left: budget - spent,
       income: 0,
-      held: 0,
-      missing_rate: false,
+      held: seed.held ?? 0,
+      missing_rate: seed.missingRate ?? false,
       categories,
     };
   }
