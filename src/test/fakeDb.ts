@@ -214,9 +214,17 @@ export function createFakeDb(seed: Seed = {}) {
     });
   }
 
+  const refuse = (message: string) => {
+    throw { code: 'P0001', message };
+  };
+  const firstDay = (month: string) => {
+    if (!/^\d{4}-\d\d-01$/.test(month)) refuse('invalid_month');
+  };
+
   function categoryMovements(month: string, category: string | null) {
+    firstDay(month);
     if (category !== null && !tables.fin_categories!.some((c) => c.id === category)) {
-      throw { code: 'P0001', message: 'not_found' };
+      refuse('not_found');
     }
     return (
       spendingMovements()
@@ -249,6 +257,7 @@ export function createFakeDb(seed: Seed = {}) {
   }
 
   function comparison(month: string) {
+    firstDay(month);
     const previous = addMonths(month, -1);
     let until = month;
     let through: number | null = null;
@@ -284,6 +293,8 @@ export function createFakeDb(seed: Seed = {}) {
   }
 
   function top(month: string, count: number) {
+    firstDay(month);
+    if (!(count >= 1 && count <= 20)) refuse('invalid_amount');
     const all = spending(month, addMonths(month, 1));
     const ranked = all
       .filter((c) => c.spent > 0)

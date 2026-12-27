@@ -58,6 +58,8 @@ type Finance = Data & {
 type Source = {
   /** Changes with every successful read of the data: what was read besides it may be old. */
   version: number;
+  /** The last read of the data failed: it is read again when the network returns. */
+  stale: boolean;
   /** Asks the database, only if it would be as this account. */
   ask: <T>(question: (api: FinanceReader) => Promise<T>) => Promise<T>;
 };

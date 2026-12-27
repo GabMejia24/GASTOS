@@ -48,6 +48,17 @@ describe('the reads of the fake database', () => {
     await expect(api().categoryMovements('2027-01-01', 'nope')).rejects.toMatchObject({ message: 'not_found' });
   });
 
+  it('refuses what the database refuses', async () => {
+    const invalid = { message: 'invalid_month' };
+    await expect(api().categoryMovements('2027-01-02', 'nope')).rejects.toMatchObject(invalid);
+    await expect(api().comparison('2027-01-31')).rejects.toMatchObject(invalid);
+    await expect(api().top('2027-01-15', 3)).rejects.toMatchObject(invalid);
+    for (const count of [0, 21]) {
+      await expect(api().top('2027-01-01', count)).rejects.toMatchObject({ message: 'invalid_amount' });
+    }
+    await expect(api().top('2027-01-01', 20)).resolves.toMatchObject({ othersCount: 0 });
+  });
+
   it('has no amount in pesos without a rate', async () => {
     const db = createFakeDb({ movements: [row('usd', { currency: 'USD' })] });
     const api = createFinanceApi(db.client);

@@ -2,7 +2,7 @@ import { act, render, screen } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AuthProvider } from '@/auth/AuthProvider';
+import { AuthProvider, useAuth } from '@/auth/AuthProvider';
 import { createSafeStorage, createSessionGuard } from '@/auth/sessionGuard';
 import type { FinanceReader } from '@/finance/api';
 import { FinanceProvider, useFinance } from '@/finance/FinanceProvider';
@@ -34,7 +34,7 @@ let read: ReturnType<typeof useRead<string[]>>;
 let chooseKey: (key: string) => void;
 let showReader: (shown: boolean) => void;
 /** What every render showed: the key asked for and what came with it. */
-let renders: { key: string; status: string; ids: string[] | null }[];
+let renders: { key: string; status: string; ids: string[] | null; stale: boolean }[];
 
 const ids = (key: string) => async (api: FinanceReader) =>
   (await api.categoryMovements('2027-01-01', key)).map((found) => found.id);
@@ -42,10 +42,11 @@ const ids = (key: string) => async (api: FinanceReader) =>
 function Reader({ name }: { name: string }) {
   // A new function on every render.
   read = useRead(name, ids(name));
-  renders.push({ key: name, status: read.status, ids: read.data });
+  renders.push({ key: name, status: read.status, ids: read.data, stale: read.stale });
   return (
     <p data-testid="read">
       {name} {read.status} {read.data?.join(',') ?? 'null'}
+      {read.stale && ' stale'}
     </p>
   );
 }
@@ -59,25 +60,35 @@ function Screen() {
   return shown ? <Reader name={key} /> : <p>sin lectura</p>;
 }
 
+/** As the app does: the data of an account is on screen only while its session is. */
+function Account({ db, signedIn }: { db: ReturnType<typeof createFakeDb>; signedIn: () => Promise<boolean> }) {
+  const { status, userId } = useAuth();
+  if (status !== 'signedIn') return <p>{status}</p>;
+  return (
+    <FinanceProvider key={userId} client={db.client} signedIn={signedIn}>
+      <Screen />
+    </FinanceProvider>
+  );
+}
+
 function setup({ db = createFakeDb(seed()), signedIn = vi.fn(async () => true), strict = false } = {}) {
   const auth = createFakeAuth(session, db);
   const tree = (
     <AuthProvider client={auth.client} sessions={createSessionGuard(createSafeStorage(), 'gastos-test')}>
       <MemoryRouter>
-        <FinanceProvider client={db.client} signedIn={signedIn}>
-          <Screen />
-        </FinanceProvider>
+        <Account db={db} signedIn={signedIn} />
       </MemoryRouter>
     </AuthProvider>
   );
   const view = render(strict ? <StrictMode>{tree}</StrictMode> : tree);
-  return { db, signedIn, unmount: view.unmount };
+  return { db, signedIn, auth, unmount: view.unmount };
 }
 
 const shows = (text: string) => vi.waitFor(() => expect(screen.getByTestId('read')).toHaveTextContent(text));
 const sent = (db: ReturnType<typeof createFakeDb>) => db.calls.filter((call) => call.name === DETAIL);
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 const offline = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+const backOnline = () => act(async () => void window.dispatchEvent(new Event('online')));
 
 beforeEach(() => {
   renders = [];
@@ -93,7 +104,7 @@ describe('reading', () => {
   it('asks once, without writing anything', async () => {
     const { db } = setup();
     await shows('food ready m-food');
-    expect(renders[0]).toEqual({ key: 'food', status: 'loading', ids: null });
+    expect(renders[0]).toEqual({ key: 'food', status: 'loading', ids: null, stale: false });
     expect(sent(db)).toEqual([{ name: DETAIL, args: { p_month: '2027-01-01', p_category: 'food' } }]);
     expect(db.names().filter((name) => /^fin_(save|set|archive|start)/.test(name))).toEqual([]);
   });
@@ -119,7 +130,7 @@ describe('reading', () => {
     const answers = db.hold(DETAIL);
     renders = [];
     act(() => chooseKey('home'));
-    expect(renders[0]).toEqual({ key: 'home', status: 'loading', ids: null });
+    expect(renders[0]).toEqual({ key: 'home', status: 'loading', ids: null, stale: false });
     await vi.waitFor(() => expect(answers.waiting()).toBe(1));
     await act(async () => answers.stop());
     await shows('home ready m-home');
@@ -256,7 +267,121 @@ describe('retrying', () => {
   });
 });
 
+describe('data that may be old', () => {
+  /** A read with data on screen whose next one failed. */
+  async function outdated() {
+    const setting = setup();
+    await shows('food ready m-food');
+    setting.db.fail(DETAIL);
+    await act(() => finance.reload());
+    await shows('food ready m-food stale');
+    return setting;
+  }
+
+  it('is said after a failed read of the same key, until one succeeds', async () => {
+    const { db } = await outdated();
+    const answers = db.hold(DETAIL);
+    act(() => read.retry());
+    await vi.waitFor(() => expect(answers.waiting()).toBe(1));
+    expect(read.stale).toBe(true);
+    await act(async () => answers.stop());
+    await vi.waitFor(() => expect(read.stale).toBe(false));
+    expect(read.data).toEqual(['m-food']);
+  });
+
+  it('is not said of another key', async () => {
+    await outdated();
+    renders = [];
+    act(() => chooseKey('home'));
+    await shows('home ready m-home');
+    expect(renders.every((r) => !r.stale)).toBe(true);
+  });
+
+  it('is not said while a read is on its way, nor without data', async () => {
+    const { db } = setup();
+    await shows('food ready m-food');
+    await act(() => finance.reload());
+    await vi.waitFor(() => expect(sent(db)).toHaveLength(2));
+    await settle();
+    expect(renders.every((r) => !r.stale)).toBe(true);
+    db.fail(DETAIL);
+    act(() => chooseKey('home'));
+    await shows('home failed null');
+    expect(read.stale).toBe(false);
+  });
+});
+
+describe('when the network returns', () => {
+  it('reads again what failed', async () => {
+    const db = createFakeDb(seed());
+    db.fail(DETAIL);
+    setup({ db });
+    await shows('food failed null');
+    await backOnline();
+    await shows('food ready m-food');
+    expect(sent(db)).toHaveLength(2);
+  });
+
+  it('reads again what may be old', async () => {
+    const { db } = setup();
+    await shows('food ready m-food');
+    db.fail(DETAIL);
+    await act(() => finance.reload());
+    await shows('food ready m-food stale');
+    await backOnline();
+    await vi.waitFor(() => expect(read.stale).toBe(false));
+    expect(sent(db)).toHaveLength(3);
+  });
+
+  it('leaves alone what was read well', async () => {
+    const { db } = setup();
+    await shows('food ready m-food');
+    await backOnline();
+    await settle();
+    expect(sent(db)).toHaveLength(1);
+  });
+
+  it('asks once when the provider reads again too', async () => {
+    const { db } = setup();
+    await shows('food ready m-food');
+    db.fail(DETAIL);
+    await act(() => finance.reload());
+    await shows('food ready m-food stale');
+    db.fail('fin_month_summary');
+    await act(() => finance.reload());
+    expect(finance.stale).toBe(true);
+    expect(sent(db)).toHaveLength(2);
+    const answers = db.hold(DETAIL);
+    await backOnline();
+    await vi.waitFor(() => expect(answers.waiting()).toBeGreaterThan(0));
+    await settle();
+    expect(sent(db)).toHaveLength(3);
+    await act(async () => answers.stop());
+    await vi.waitFor(() => expect(read.stale).toBe(false));
+  });
+});
+
 describe('the protections of the account', () => {
+  it('ignores the answer to a request sent before signing out', async () => {
+    const error = vi.spyOn(console, 'error');
+    const { db, auth } = setup();
+    await shows('food ready m-food');
+    const answers = db.hold(DETAIL);
+    act(() => chooseKey('home'));
+    await vi.waitFor(() => expect(answers.waiting()).toBe(1));
+    act(() => auth.emit('SIGNED_OUT', null));
+    expect(screen.getByText('signedOut')).toBeInTheDocument();
+    renders = [];
+    const before = db.calls.length;
+    await act(async () => answers.stop());
+    await settle();
+    expect(renders).toEqual([]);
+    expect(db.calls).toHaveLength(before);
+    expect(screen.getByText('signedOut')).toBeInTheDocument();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+
   it('fails at once offline, sending nothing', async () => {
     const { db, signedIn } = setup();
     await shows('food ready m-food');

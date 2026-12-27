@@ -8,13 +8,15 @@ export type Read<T> = {
   /** `failed` only without data: what was read stays even if reading it again fails. */
   status: ReadStatus;
   data: T | null;
+  /** Reading `data` again failed, so it may be old. */
+  stale: boolean;
   /** Asks again. It does nothing while the same question is already on its way. */
   retry: () => void;
 };
 
-type Held<T> = { key: string; status: ReadStatus; data: T | null };
+type Held<T> = { key: string; status: ReadStatus; data: T | null; stale: boolean };
 
-const nothing = <T>(key: string): Held<T> => ({ key, status: 'loading', data: null });
+const nothing = <T>(key: string): Held<T> => ({ key, status: 'loading', data: null, stale: false });
 
 /**
  * Reads something besides the data of `useFinance`, when `key` changes and after each new read
@@ -22,7 +24,7 @@ const nothing = <T>(key: string): Held<T> => ({ key, status: 'loading', data: nu
  * nothing.
  */
 export function useRead<T>(key: string, question: (api: FinanceReader) => Promise<T>): Read<T> {
-  const { ask, version } = useReadSource();
+  const { ask, version, stale: sourceStale } = useReadSource();
   const [held, setHeld] = useState<Held<T>>(() => nothing(key));
   // Dropped while rendering, so no frame shows the data of one key under another.
   if (held.key !== key) setHeld(nothing(key));
@@ -47,17 +49,28 @@ export function useRead<T>(key: string, question: (api: FinanceReader) => Promis
       setHeld(next);
     };
     ask(question).then(
-      (data) => arrived(() => ({ key, status: 'ready', data })),
+      (data) => arrived(() => ({ key, status: 'ready', data, stale: false })),
       // The key may have changed on screen before its own read starts.
       () =>
-        arrived((before) =>
-          before.key === key ? { ...before, status: before.data === null ? 'failed' : 'ready' } : before,
-        ),
+        arrived((before) => {
+          if (before.key !== key) return before;
+          return before.data === null ? { ...before, status: 'failed' } : { ...before, stale: true };
+        }),
     );
   }, [ask]);
 
   useEffect(start, [start, key, version]);
 
   const shown = held.key === key ? held : nothing<T>(key);
-  return { status: shown.status, data: shown.data, retry: start };
+
+  // Stale data of the provider means it reads again by itself when the network returns, and
+  // that read brings this one: asking here too would ask twice.
+  const retryOnline = !sourceStale && (shown.status === 'failed' || shown.stale);
+  useEffect(() => {
+    if (!retryOnline) return;
+    window.addEventListener('online', start);
+    return () => window.removeEventListener('online', start);
+  }, [retryOnline, start]);
+
+  return { status: shown.status, data: shown.data, stale: shown.stale, retry: start };
 }
