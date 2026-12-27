@@ -31,9 +31,10 @@ export function SpendingDonut({ data }: { data: MonthTop }) {
   /** The part pointed at, or whose row is; and the one whose row shows the focus. */
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
-  const active = pointed ?? focused;
   const { totalPositive, refunds } = data;
   const parts = partsOf(data);
+  // A new read may leave out the part that was highlighted: then none is.
+  const active = [pointed, focused].find((key) => parts.some((part) => part.key === key)) ?? null;
   const found = arcs(parts.map((part) => part.spent));
   const total = formatMoney(totalPositive);
 
@@ -106,7 +107,9 @@ export function SpendingDonut({ data }: { data: MonthTop }) {
         </div>
       )}
       {refunds < 0 && parts.length > 0 && (
-        <p className="note">En el anillo no están las devoluciones por {formatMoney(-refunds)}.</p>
+        <p className="note">
+          En otras categorías, las devoluciones superaron los gastos por {formatMoney(-refunds)}.
+        </p>
       )}
     </>
   );

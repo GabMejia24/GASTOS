@@ -36,8 +36,11 @@ function useScreenStart() {
   const used = useRef<Record<string, { to: string; nth: number }>>({});
   /** The list the category on screen was opened from, if from one. */
   const openedFrom = useRef('');
-  /** A screen waiting for its focus: the path it was returned from, or '' for a new one. */
-  const arrival = useRef<string | null>(null);
+  /**
+   * A screen waiting for its focus: `left` is the path it was returned from, or '' for a new one;
+   * `position`, how far down it was, when that is known.
+   */
+  const arrival = useRef<{ left: string; position?: number } | null>(null);
 
   // One layout effect for the position and for listening to it: no scroll event fits in between,
   // and it stops listening before a shorter screen moves the scroll.
@@ -52,8 +55,10 @@ function useScreenStart() {
         (pathname === '/' || (pathname === '/graficas' && (type === 'POP' || openedFrom.current === pathname)));
       // Otherwise going back or forward keeps the browser's own position.
       if (back || type === 'PUSH' || category) {
-        window.scrollTo(0, back ? (positions.current[pathname] ?? 0) : 0);
-        arrival.current = back ? left : '';
+        // Read before the scroll, which may not get that far.
+        const position = back ? positions.current[pathname] : undefined;
+        window.scrollTo(0, position ?? 0);
+        arrival.current = { left: back ? left : '', position };
       }
     }
     if (!LISTS.includes(pathname)) return;
@@ -65,20 +70,23 @@ function useScreenStart() {
 
   // Later than the scroll: a sheet that goes with the old screen gives the focus away first.
   useEffect(() => {
-    const left = arrival.current;
-    if (left === null) return;
+    if (arrival.current === null) return;
+    const { left, position } = arrival.current;
     arrival.current = null;
     const last = used.current[pathname];
     const nth = last && last.to.endsWith(left) ? last.nth : 0;
     const rows = left ? rowsTo(left) : [];
-    const row = rows[nth] ?? rows[0];
-    (row ?? document.querySelector<HTMLElement>('main h1'))?.focus({ preventScroll: true });
-    // A part of a chart was used, not a row: the screen stays as it was.
-    if (!row || nth < 0) return;
+    // A part of a chart was used, not a row: its card takes the focus, and nothing moves.
+    const chart = rows.length > 0 && nth < 0 ? document.querySelector<HTMLElement>('main [data-return]') : null;
+    const row = chart ? undefined : (rows[nth] ?? rows[0]);
+    (chart ?? row ?? document.querySelector<HTMLElement>('main h1'))?.focus({ preventScroll: true });
+    // Back where it was, the row is where it was used.
+    if (!row || (position !== undefined && Math.abs(window.scrollY - position) <= 1)) return;
     // Where the list was is not always known, such as after reloading inside the category.
     const { top, bottom } = row.getBoundingClientRect();
-    // The floating bar covers the bottom, by what the page reserves for it when scrolling.
-    const covered = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+    // Below 900px a floating bar covers the bottom, by what the page reserves when scrolling.
+    const reserved = getComputedStyle(document.documentElement).scrollPaddingBottom;
+    const covered = window.innerWidth < 900 ? parseFloat(reserved) || 0 : 0;
     if (top < 0 || bottom > window.innerHeight - covered) row.scrollIntoView?.({ block: 'center' });
   }, [pathname, type]);
 

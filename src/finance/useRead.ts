@@ -10,13 +10,16 @@ export type Read<T> = {
   data: T | null;
   /** Reading `data` again failed, so it may be old. */
   stale: boolean;
+  /** `data` was asked before the data of `useFinance` was read again, and its own answer is on its way. */
+  updating: boolean;
   /** Asks again. It does nothing while the same question is already on its way. */
   retry: () => void;
 };
 
-type Held<T> = { key: string; status: ReadStatus; data: T | null; stale: boolean };
+/** `version` is that of the data when `data` was asked for. */
+type Held<T> = { key: string; status: ReadStatus; data: T | null; stale: boolean; version: number };
 
-const nothing = <T>(key: string): Held<T> => ({ key, status: 'loading', data: null, stale: false });
+const nothing = <T>(key: string): Held<T> => ({ key, status: 'loading', data: null, stale: false, version: 0 });
 
 /** Counts the requests, to tell which of two answers was asked for later. */
 let requests = 0;
@@ -25,7 +28,8 @@ let requests = 0;
  * Reads something besides the data of `useFinance`, when `key` changes and after each new read
  * of that data. `key` must say everything `question` asks for: a new `question` alone reads
  * nothing. With `keep`, the last answer to a key is shown at once the next time, while it is
- * read anew, unless the data of `useFinance` was read again since it was asked for.
+ * read anew, unless the data of `useFinance` was read again since it was asked for. One that
+ * reading again failed for is shown anyway, still said to be stale.
  */
 export function useRead<T>(
   key: string,
@@ -35,7 +39,8 @@ export function useRead<T>(
   const { ask, version, stale: sourceStale, kept } = useReadSource();
   const first = (): Held<T> => {
     const last = keep ? kept.get(key) : undefined;
-    return last?.version === version ? { key, status: 'ready', data: last.data as T, stale: false } : nothing(key);
+    if (last?.data === undefined || (last.version !== version && !last.stale)) return nothing(key);
+    return { key, status: 'ready', data: last.data as T, stale: last.stale, version: last.version };
   };
   const [held, setHeld] = useState<Held<T>>(first);
   // Dropped while rendering, so no frame shows the data of one key under another.
@@ -61,18 +66,25 @@ export function useRead<T>(
       running.current = null;
       setHeld(next);
     };
+    /** Keeps what this request found, unless a later one has been answered already. */
+    const remember = (found: { data: unknown; version: number; stale: boolean }) => {
+      if (keep && !((kept.get(key)?.request ?? 0) > request)) kept.set(key, { ...found, request });
+    };
     ask(question).then(
       (data) => {
-        // Also when the reader left, but never over the answer to a later request.
-        if (keep && !((kept.get(key)?.request ?? 0) > request)) kept.set(key, { data, version, request });
-        arrived(() => ({ key, status: 'ready', data, stale: false }));
+        // Also when the reader left.
+        remember({ data, version, stale: false });
+        arrived(() => ({ key, status: 'ready', data, stale: false, version }));
       },
-      // The key may have changed on screen before its own read starts.
-      () =>
+      () => {
+        const last = kept.get(key);
+        remember({ data: last?.data, version: last?.version ?? version, stale: true });
+        // The key may have changed on screen before its own read starts.
         arrived((before) => {
           if (before.key !== key) return before;
           return before.data === null ? { ...before, status: 'failed' } : { ...before, stale: true };
-        }),
+        });
+      },
     );
   }, [ask, keep, kept]);
 
@@ -89,5 +101,8 @@ export function useRead<T>(
     return () => window.removeEventListener('online', start);
   }, [retryOnline, start]);
 
-  return { status: shown.status, data: shown.data, stale: shown.stale, retry: start };
+  const { status, data, stale } = shown;
+  const updating = data !== null && !stale && shown.version < version;
+
+  return { status, data, stale, updating, retry: start };
 }

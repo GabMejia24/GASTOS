@@ -22,10 +22,24 @@
   /* Holds its place while another month is read. */
   min-height: 160px;
   margin-top: 22px;
+  position: relative;
 }
 
-.list > :first-child > .group {
+.list > .updating {
+  top: -18px;
+}
+
+.list > .updating + * > .group:first-child {
   margin-top: 0;
+}
+
+/* "Actualizando…": small and out of the flow, so nothing moves when it comes or goes. */
+.updating {
+  position: absolute;
+  right: 18px;
+  color: var(--muted);
+  font-size: min(0.75rem, 14px);
+  line-height: 18px;
 }
 
 .list-notice {

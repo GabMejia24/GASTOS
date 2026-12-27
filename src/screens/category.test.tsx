@@ -45,6 +45,7 @@ const seed = (more: Seed = {}): Seed => ({
   movements: [
     row('Colmado Uno', { occurred_at: '2027-01-18T19:45:00+00:00' }),
     row('Cafetería Dos', { amount: 50, occurred_on: '2027-01-17', account_id: null }),
+    row('Mercado Tres', { amount: 400, occurred_on: '2027-01-17' }),
   ],
   ...more,
 });
@@ -93,6 +94,50 @@ describe('the screen of a category', () => {
     const bar = document.querySelector('.bar')!;
     expect(bar).toHaveAttribute('aria-hidden', 'true');
     expect(bar.querySelector<HTMLElement>('span')!.style.width).toBe('55%');
+  });
+
+  /** What the rows that count show, added up in cents, and what the heading says. */
+  async function added() {
+    await movement('Colmado Uno');
+    const cents = (text: string) => Math.round(Number(text.replace(/[^0-9.−]/g, '').replace('−', '-')) * 100);
+    const counted = [...document.querySelectorAll('.movement')].filter((m) => !m.querySelector('.uncounted'));
+    return {
+      rows: counted.reduce((sum, m) => sum + cents(m.querySelector('.sum > span')!.textContent!), 0),
+      heading: cents(screen.getByText('Llevas gastado').parentElement!.querySelector('strong')!.textContent!),
+    };
+  }
+
+  it('lists movements that add up to the total of the heading', async () => {
+    await setup();
+    const { rows, heading } = await added();
+    expect(heading).toBe(55000);
+    expect(rows).toBe(heading);
+  });
+
+  it('adds up without those held or without a rate, which are listed too', async () => {
+    await setup({
+      rates: {},
+      movements: [
+        row('Colmado Uno', { amount: 600 }),
+        row('Vuelta', { amount: 50, type: 'refund' }),
+        row('Retenida', { amount: 70, status: 'held' }),
+        row('Sin tasa', { amount: 3, currency: 'USD' }),
+      ],
+    });
+    const { rows, heading } = await added();
+    expect(rows).toBe(heading);
+    expect(document.querySelectorAll('.movement')).toHaveLength(4);
+  });
+
+  it('says it is updating while a new total has the old list under it', async () => {
+    const { db } = await setup();
+    await movement('Colmado Uno');
+    const held = db.hold('fin_category_movements');
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    const saying = await screen.findByText('Actualizando…');
+    expect(saying.closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
+    await act(async () => held.stop());
+    expect(screen.queryByText('Actualizando…')).not.toBeInTheDocument();
   });
 
   it('says by how much the budget was exceeded', async () => {

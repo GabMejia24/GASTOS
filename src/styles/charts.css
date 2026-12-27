@@ -1,5 +1,14 @@
 /* Gráficas: the ring, the bars by category and the two months. */
 
+.chart {
+  position: relative;
+}
+
+/* In the padding above the heading. */
+.chart > .updating {
+  top: 0;
+}
+
 .chart > h3 {
   margin-bottom: 12px;
 }
@@ -152,8 +161,13 @@ a.chart-row:active {
   font-weight: 600;
 }
 
+/* An amount goes whole to the next line, and only one wider than the card is cut: after its
+   currency first. */
 .bars .amounts span {
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Bars grow from a square baseline to a rounded end. */

@@ -105,25 +105,44 @@ describe('the charts tab', () => {
     }
   });
 
-  it('says that nothing was spent instead of the charts, and reads nothing for them', async () => {
+  const spendingCards = () => [RING, BARS].filter((name) => screen.queryByRole('region', { name }));
+  const reads = (db: Db, name: string) => db.names().filter((n) => n === name).length;
+
+  it('says that nothing was spent instead of the charts', async () => {
     const { db } = await setup({ spent: {}, movements: [] });
     expect(screen.getByText('Todavía no hay gastos en enero.')).toBeInTheDocument();
+    await waitFor(() => expect(reads(db, 'fin_month_comparison')).toBe(1));
+    await act(async () => {});
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
-    expect(db.names().filter((n) => n === 'fin_month_top' || n === 'fin_month_comparison')).toEqual([]);
+    expect(reads(db, 'fin_month_top')).toBe(0);
   });
 
   it.each([
     ['held movements', { held: 2 }],
     ['dollars without a rate', { missingRate: true }],
-  ])('draws the cards, each saying it has nothing, with only %s', async (_, extra) => {
-    await setup({ spent: {}, movements: [], budgets: {}, ...extra });
+  ])('says in one sentence that nothing counts, with only %s', async (_, extra) => {
+    const { db } = await setup({ spent: {}, movements: [], ...extra });
+    expect(screen.getByText('No hay gastos contados en enero.')).toBeInTheDocument();
     expect(screen.queryByText(/Todavía no hay gastos/)).not.toBeInTheDocument();
-    expect(await ringCard().findByText('No hay gastos que dibujar en el anillo.')).toBeInTheDocument();
-    expect(within(card(BARS)).getByText('Ninguna categoría tiene gasto contado ni presupuesto.')).toBeInTheDocument();
-    expect(
-      await within(card(BOTH)).findByText('Hasta el día 20 no hay gastos contados en enero ni en diciembre.'),
-    ).toBeInTheDocument();
-    expect(within(card(BOTH)).queryByRole('list')).not.toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+    expect(reads(db, 'fin_month_top')).toBe(0);
+  });
+
+  it.each([
+    ['Todavía no hay gastos en enero.', {}],
+    ['No hay gastos contados en enero.', { held: 1 }],
+  ])('still compares with the previous month under "%s"', async (sentence, extra) => {
+    await setup({ spent: {}, movements: [row('comida', 300, { occurred_on: '2026-12-10' })], ...extra });
+    expect(await screen.findByRole('region', { name: BOTH })).toHaveTextContent('en diciembre, a esta altura, RD$ 300.00');
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(spendingCards()).toEqual([]);
+  });
+
+  it('says when the comparison of an empty month could not be read', async () => {
+    await setup({ spent: {}, movements: [] }, { prepare: (db) => db.fail('fin_month_comparison') });
+    const both = await screen.findByRole('region', { name: BOTH });
+    expect(within(both).getByRole('alert')).toHaveTextContent('No se pudo cargar esta gráfica.');
   });
 
   it('gives the notice in the comparison when only the previous month lacks a rate', async () => {
@@ -171,9 +190,17 @@ describe('where most was spent', () => {
     await setup();
     await drawn('Comida');
     expect(ringCard().getByText(/devoluciones/).textContent).toBe(
-      'En el anillo no están las devoluciones por RD$ 40.00.',
+      'En otras categorías, las devoluciones superaron los gastos por RD$ 40.00.',
     );
     expect(card(RING)).not.toHaveTextContent('Inicio');
+  });
+
+  it('names by how much refunds passed the purchases, not all that was refunded', async () => {
+    await setup({ movements: [row('comida', 500), row('salud', 100), row('salud', 150, { type: 'refund' })] });
+    await drawn('Comida');
+    expect(ringCard().getByText(/devoluciones/).textContent).toBe(
+      'En otras categorías, las devoluciones superaron los gastos por RD$ 50.00.',
+    );
   });
 
   it('says nothing of refunds without them', async () => {
@@ -390,17 +417,65 @@ describe('reading the two charts', () => {
   });
 });
 
+describe('while the charts are read anew', () => {
+  const readAgain = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+  const pause = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 500))));
+  const saying = () => screen.queryAllByText('Actualizando…');
+
+  it('says so in both cards if it takes long, announcing it once', async () => {
+    const { db } = await setup();
+    await drawn('Comida');
+    await within(card(BOTH)).findAllByRole('link');
+    const top = db.hold('fin_month_top');
+    const comparison = db.hold('fin_month_comparison');
+    await readAgain();
+    await waitFor(() => expect(top.waiting()).toBe(1));
+    // Not at once: a normal refresh is over before.
+    expect(saying()).toEqual([]);
+    await waitFor(() => expect(saying()).toHaveLength(2));
+    expect(saying().filter((s) => s.closest('[aria-live]'))).toHaveLength(1);
+    await act(async () => {
+      top.stop();
+      comparison.stop();
+    });
+    expect(saying()).toEqual([]);
+  });
+
+  it('says nothing when the answers come at once', async () => {
+    await setup();
+    await drawn('Comida');
+    await readAgain();
+    await pause();
+    expect(saying()).toEqual([]);
+  });
+
+  it('fades no part once the highlighted category is gone', async () => {
+    const { db } = await setup();
+    const link = await drawn('Transporte');
+    fireEvent.mouseEnter(link.closest('li')!);
+    expect(parts()[0]).toHaveClass('faded');
+    db.movements.splice(1, 1);
+    await readAgain();
+    await waitFor(() => expect(ringCard().queryByRole('link', { name: /Transporte/ })).not.toBeInTheDocument());
+    for (const part of parts()) expect(part).not.toHaveClass('faded');
+  });
+});
+
 describe('going into a category from the charts', () => {
   let y = 0;
   let brought = vi.fn();
   let below = false;
+  /** How far down the page goes. */
+  let limit = Infinity;
+  const width = window.innerWidth;
 
   beforeEach(() => {
     y = 0;
     below = false;
+    limit = Infinity;
     vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);
     vi.spyOn(window, 'scrollTo').mockImplementation(((_: number, top: number) => {
-      y = top;
+      y = Math.min(top, limit);
     }) as typeof window.scrollTo);
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
       () => new DOMRect(0, below ? 2000 : 100, 300, 44),
@@ -409,6 +484,8 @@ describe('going into a category from the charts', () => {
     Element.prototype.scrollIntoView = brought;
   });
   afterEach(() => {
+    window.innerWidth = width;
+    document.documentElement.style.scrollPaddingBottom = '';
     delete (Element.prototype as Partial<Element>).scrollIntoView;
   });
 
@@ -437,7 +514,7 @@ describe('going into a category from the charts', () => {
     await waitFor(() => expect(heading()).toHaveTextContent('Gráficas'));
     expect(y).toBe(900);
     // The row that was used, not the first of that category.
-    expect(rows(BOTH)[0]).toHaveFocus();
+    await waitFor(() => expect(rows(BOTH)[0]).toHaveFocus());
     expect(rows(RING).length).toBeGreaterThan(0);
     await act(async () => {
       top.stop();
@@ -454,27 +531,37 @@ describe('going into a category from the charts', () => {
     await back();
     await waitFor(() => expect(heading()).toHaveTextContent('Gráficas'));
     expect(y).toBe(50);
-    expect(rows(RING)[0]).toHaveFocus();
+    await waitFor(() => expect(ringCard().getByRole('heading', { name: RING })).toHaveFocus());
+    expect(brought).not.toHaveBeenCalled();
+  });
+
+  /** Opens a category from a row near the bottom of a window 768 high, and comes back. */
+  async function lowRow(window_: number, reachable: number) {
+    window.innerWidth = window_;
+    document.documentElement.style.scrollPaddingBottom = '110px';
+    const { user } = await setup();
+    await drawn('Comida');
+    scrolled(900);
+    await user.click(rows(BARS)[0]!);
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(() => new DOMRect(0, 700, 300, 44));
+    limit = reachable;
+    await back();
+    await waitFor(() => expect(heading()).toHaveTextContent('Gráficas'));
+    await waitFor(() => expect(rows(BARS)[0]).toHaveFocus());
+  }
+
+  it('does not move a low row once the position is restored', async () => {
+    await lowRow(390, Infinity);
+    expect(y).toBe(900);
     expect(brought).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['under the floating bar', '110px', 1],
-    ['clear of it', '0px', 0],
-  ])('brings into view a row that ends up %s', async (_, reserved, times) => {
-    document.documentElement.style.scrollPaddingBottom = reserved;
-    try {
-      const { user } = await setup();
-      await drawn('Comida');
-      await user.click(rows(BARS)[0]!);
-      // Inside the window, whose height is 768, but low.
-      vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(() => new DOMRect(0, 700, 300, 44));
-      await back();
-      await waitFor(() => expect(heading()).toHaveTextContent('Gráficas'));
-      expect(brought).toHaveBeenCalledTimes(times);
-    } finally {
-      document.documentElement.style.scrollPaddingBottom = '';
-    }
+    ['under the floating bar of a phone', 390, 1],
+    ['on a wide screen, which has no bar', 1024, 0],
+  ])('when the position cannot be restored, brings into view only a row %s', async (_, width_, times) => {
+    await lowRow(width_, 100);
+    expect(brought).toHaveBeenCalledTimes(times);
   });
 
   it('keeps apart the places of Inicio and of the charts', async () => {

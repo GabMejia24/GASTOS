@@ -54,8 +54,12 @@ type Finance = Data & {
   run: (change: (api: FinanceApi) => Promise<void>) => Promise<Result>;
 };
 
-/** An answer of such a read, with the version of the data when it was asked for. */
-type Kept = { data: unknown; version: number; request: number };
+/**
+ * The last answer of such a read, with the version of the data when it was asked for. `stale`
+ * once reading it again failed; `data` is undefined if nothing was ever read. `request` orders
+ * the answers.
+ */
+type Kept = { data: unknown; version: number; stale: boolean; request: number };
 
 /** For reads that are not part of the data every screen has. */
 type Source = {

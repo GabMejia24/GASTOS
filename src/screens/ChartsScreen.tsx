@@ -12,24 +12,28 @@ import { Screen } from '@/screens/Screen';
 export function ChartsScreen() {
   const { month, summary } = useFinance();
   const { categories, held, missingRate } = summary;
+  const spent = categories.some((c) => c.spent !== 0);
   // What does not count yet is still something that happened this month.
-  const moved = categories.some((c) => c.spent !== 0) || held > 0 || missingRate;
+  const uncounted = held > 0 || missingRate;
+  const name = monthWord(month).toLowerCase();
 
   return (
     <Screen title="Gráficas">
       <MonthNav />
       {missingRate && <MissingRate />}
-      {moved ? (
+      {spent ? (
         <>
           <Ring month={month} />
           <ChartCard title="Gasto por categoría">
             <CategoryBars categories={categories} />
           </ChartCard>
-          <Comparison month={month} />
         </>
       ) : (
-        <p className="card">Todavía no hay gastos en {monthWord(month).toLowerCase()}.</p>
+        <p className="card">
+          {uncounted ? `No hay gastos contados en ${name}.` : `Todavía no hay gastos en ${name}.`}
+        </p>
       )}
+      <Comparison month={month} spent={spent} />
     </Screen>
   );
 }
@@ -40,13 +44,14 @@ function Ring({ month }: { month: string }) {
   const read = useRead(`top|${month}`, (api) => api.top(month, RING_PARTS), { keep: true });
 
   return (
-    <ReadCard title="En qué se fue más" read={read}>
+    <ReadCard title="En qué se fue más" returns read={read}>
       {(data) => <SpendingDonut data={data} />}
     </ReadCard>
   );
 }
 
-function Comparison({ month }: { month: string }) {
+/** Without spending this month, it is only worth showing for what the previous one had. */
+function Comparison({ month, spent }: { month: string; spent: boolean }) {
   const { summary } = useFinance();
   const read = useRead(`comparison|${month}`, (api) => api.comparison(month), { keep: true });
   const title =
@@ -54,8 +59,12 @@ function Comparison({ month }: { month: string }) {
       ? 'Este mes y el anterior'
       : `${monthWord(month)} y ${monthWord(addMonths(month, -1)).toLowerCase()}`;
 
+  // A failed read is shown too: nothing else would say that something may be missing.
+  if (!spent && read.status !== 'failed' && !read.data?.categories.some((c) => c.previous !== 0)) return null;
+
   return (
-    <ReadCard title={title} read={read}>
+    // Both cards are read anew together, and the ring's announces it.
+    <ReadCard title={title} read={read} announce={!spent}>
       {(data) => (
         <>
           <MonthsComparison data={data} />

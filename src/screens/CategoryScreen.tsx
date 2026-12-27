@@ -9,6 +9,7 @@ import { dayName, daysLeft, timeOf } from '@/finance/months';
 import { BudgetSheet } from '@/finance/sheets/BudgetSheet';
 import { accountName, MovementSheet, shownAmounts } from '@/finance/sheets/MovementSheet';
 import type { CategoryMonth, CategoryMovement } from '@/finance/types';
+import { Updating } from '@/finance/Updating';
 import { useRead } from '@/finance/useRead';
 import { Screen } from '@/screens/Screen';
 import { Icon } from '@/ui/icons';
@@ -90,7 +91,7 @@ function Figures({ month, figures }: { month: string; figures: CategoryMonth }) 
 function List({ month, categoryId, name }: { month: string; categoryId: string | null; name: string }) {
   // While everything is old the app already says so, with its own way to try again.
   const { stale: allStale } = useFinance();
-  const { status, data, stale, retry } = useRead(`movements|${month}|${categoryId}`, (api) =>
+  const { status, data, stale, updating, retry } = useRead(`movements|${month}|${categoryId}`, (api) =>
     api.categoryMovements(month, categoryId),
   );
   /** The movement of the open sheet, as last read: it outlives a list that no longer has it. */
@@ -112,6 +113,7 @@ function List({ month, categoryId, name }: { month: string; categoryId: string |
 
   return (
     <section ref={region} className="list" aria-label="Gastos" tabIndex={-1}>
+      <Updating on={updating} />
       {status === 'loading' && (
         <p className="card muted" role="status">
           Cargando gastos

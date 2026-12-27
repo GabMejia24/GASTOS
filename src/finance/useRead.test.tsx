@@ -386,6 +386,113 @@ describe('keeping answers', () => {
   });
 });
 
+describe('saying that it is updating', () => {
+  async function held() {
+    const setting = setup();
+    await shows('food ready m-food');
+    const answers = setting.db.hold(DETAIL);
+    await act(() => finance.reload());
+    await vi.waitFor(() => expect(answers.waiting()).toBe(1));
+    return { ...setting, answers };
+  }
+
+  it('lasts from a new read of the data until its own answer', async () => {
+    const { answers } = await held();
+    expect(read.updating).toBe(true);
+    await act(async () => answers.stop());
+    await vi.waitFor(() => expect(read.updating).toBe(false));
+  });
+
+  it('gives way to the notice of a failure', async () => {
+    const { db } = setup();
+    await shows('food ready m-food');
+    db.fail(DETAIL);
+    await act(() => finance.reload());
+    await shows('food ready m-food stale');
+    expect(read.updating).toBe(false);
+  });
+
+  it('is not said without data, nor when the same data is asked again', async () => {
+    const { db } = setup();
+    expect(renders.every((r) => r.status !== 'ready')).toBe(true);
+    await shows('food ready m-food');
+    const answers = db.hold(DETAIL);
+    act(() => read.retry());
+    expect(read.updating).toBe(false);
+    act(() => chooseKey('home'));
+    expect(read.updating).toBe(false);
+    await act(async () => answers.stop());
+  });
+});
+
+describe('keeping the failure of an answer', () => {
+  const leave = () => act(() => showReader(false));
+  const comeBack = () => {
+    renders = [];
+    act(() => showReader(true));
+  };
+  async function reading() {
+    keeping = true;
+    const setting = setup();
+    await shows('food ready m-food');
+    return setting;
+  }
+
+  it('still says it may be old on coming back, until a newer answer', async () => {
+    const { db } = await reading();
+    db.fail(DETAIL);
+    act(() => read.retry());
+    await shows('food ready m-food stale');
+    leave();
+    const answers = db.hold(DETAIL);
+    comeBack();
+    expect(renders[0]).toEqual({ key: 'food', status: 'ready', ids: ['m-food'], stale: true });
+    await vi.waitFor(() => expect(answers.waiting()).toBe(1));
+    await act(async () => answers.stop());
+    await shows('food ready m-food');
+    expect(read.stale).toBe(false);
+  });
+
+  it('keeps it too after the data changed, with its notice', async () => {
+    const { db } = await reading();
+    db.fail(DETAIL);
+    await act(() => finance.reload());
+    await shows('food ready m-food stale');
+    leave();
+    comeBack();
+    expect(renders[0]).toEqual({ key: 'food', status: 'ready', ids: ['m-food'], stale: true });
+  });
+
+  /** Two requests for one key, the second from a reader that came back. */
+  async function twice(fails: 'older' | 'newer') {
+    const { db } = await reading();
+    const answers = db.hold(DETAIL);
+    if (fails === 'older') db.fail(DETAIL);
+    act(() => read.retry());
+    await vi.waitFor(() => expect(answers.waiting()).toBe(1));
+    leave();
+    if (fails === 'newer') db.fail(DETAIL);
+    comeBack();
+    await vi.waitFor(() => expect(answers.waiting()).toBe(2));
+    await act(async () => answers.release(1));
+    await act(async () => answers.release(0));
+    await settle();
+    leave();
+    comeBack();
+    const first = renders[0]!;
+    await act(async () => answers.stop());
+    return first;
+  }
+
+  it('is not set by the failure of an older request', async () => {
+    expect((await twice('older')).stale).toBe(false);
+  });
+
+  it('is not undone by the answer of an older request', async () => {
+    expect((await twice('newer')).stale).toBe(true);
+  });
+});
+
 describe('when the network returns', () => {
   it('reads again what failed', async () => {
     const db = createFakeDb(seed());
