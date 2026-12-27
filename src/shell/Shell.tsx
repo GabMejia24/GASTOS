@@ -77,7 +77,9 @@ function useScreenStart() {
     if (!row || nth < 0) return;
     // Where the list was is not always known, such as after reloading inside the category.
     const { top, bottom } = row.getBoundingClientRect();
-    if (top < 0 || bottom > window.innerHeight) row.scrollIntoView?.({ block: 'center' });
+    // The floating bar covers the bottom, by what the page reserves for it when scrolling.
+    const covered = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+    if (top < 0 || bottom > window.innerHeight - covered) row.scrollIntoView?.({ block: 'center' });
   }, [pathname, type]);
 
   return (event: MouseEvent) => {

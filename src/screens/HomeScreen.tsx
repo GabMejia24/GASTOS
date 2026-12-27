@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import { categoryPath } from '@/charts/categoryPath';
 import { BudgetBar } from '@/finance/BudgetBar';
 import { useFinance } from '@/finance/FinanceProvider';
 import { MissingRate } from '@/finance/MissingRate';
@@ -113,7 +114,7 @@ function Budget({ category }: { category: CategoryMonth }) {
   ].join('');
 
   return (
-    <Link className="budget" to={`/categoria/${id ?? 'sin-categoria'}`} aria-label={label}>
+    <Link className="budget" to={categoryPath(id)} aria-label={label}>
       {content}
     </Link>
   );

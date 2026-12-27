@@ -33,6 +33,8 @@ let finance: ReturnType<typeof useFinance>;
 let read: ReturnType<typeof useRead<string[]>>;
 let chooseKey: (key: string) => void;
 let showReader: (shown: boolean) => void;
+/** Whether the reader keeps its answers for the next time. */
+let keeping = false;
 /** What every render showed: the key asked for and what came with it. */
 let renders: { key: string; status: string; ids: string[] | null; stale: boolean }[];
 
@@ -41,7 +43,7 @@ const ids = (key: string) => async (api: FinanceReader) =>
 
 function Reader({ name }: { name: string }) {
   // A new function on every render.
-  read = useRead(name, ids(name));
+  read = useRead(name, ids(name), { keep: keeping });
   renders.push({ key: name, status: read.status, ids: read.data, stale: read.stale });
   return (
     <p data-testid="read">
@@ -92,6 +94,7 @@ const backOnline = () => act(async () => void window.dispatchEvent(new Event('on
 
 beforeEach(() => {
   renders = [];
+  keeping = false;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2027-01-20T12:00:00-04:00'));
 });
@@ -308,6 +311,78 @@ describe('data that may be old', () => {
     act(() => chooseKey('home'));
     await shows('home failed null');
     expect(read.stale).toBe(false);
+  });
+});
+
+describe('keeping answers', () => {
+  const another = (db: ReturnType<typeof createFakeDb>) => db.movements.push(movement('m-new', 'food'));
+  const leave = () => act(() => showReader(false));
+  const comeBack = () => {
+    renders = [];
+    act(() => showReader(true));
+  };
+  async function reading() {
+    keeping = true;
+    const setting = setup();
+    await shows('food ready m-food');
+    return setting;
+  }
+
+  it('shows the last answer at once on coming back, and reads it anew', async () => {
+    const { db } = await reading();
+    leave();
+    another(db);
+    comeBack();
+    expect(renders[0]).toEqual({ key: 'food', status: 'ready', ids: ['m-food'], stale: false });
+    await shows('food ready m-new,m-food');
+  });
+
+  it('says that a kept answer may be old when reading it again fails', async () => {
+    const { db } = await reading();
+    leave();
+    db.fail(DETAIL);
+    comeBack();
+    await shows('food ready m-food stale');
+  });
+
+  it('drops an answer kept from before the data changed', async () => {
+    await reading();
+    leave();
+    await act(() => finance.reload());
+    comeBack();
+    expect(renders[0]).toEqual({ key: 'food', status: 'loading', ids: null, stale: false });
+    await shows('food ready m-food');
+  });
+
+  it('keeps an answer that arrives after the reader left', async () => {
+    const { db } = await reading();
+    another(db);
+    const answers = db.hold(DETAIL);
+    act(() => read.retry());
+    await vi.waitFor(() => expect(answers.waiting()).toBe(1));
+    leave();
+    await act(async () => answers.stop());
+    await settle();
+    comeBack();
+    expect(renders[0]!.ids).toEqual(['m-new', 'm-food']);
+  });
+
+  it('does not let an older request overwrite a newer kept answer', async () => {
+    const { db } = await reading();
+    const answers = db.hold(DETAIL);
+    act(() => read.retry());
+    await vi.waitFor(() => expect(answers.waiting()).toBe(1));
+    leave();
+    another(db);
+    comeBack();
+    await vi.waitFor(() => expect(answers.waiting()).toBe(2));
+    await act(async () => answers.release(1));
+    await act(async () => answers.release(0));
+    await settle();
+    leave();
+    comeBack();
+    expect(renders[0]!.ids).toEqual(['m-new', 'm-food']);
+    await act(async () => answers.stop());
   });
 });
 

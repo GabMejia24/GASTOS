@@ -11,6 +11,8 @@ export function CategoryBars({ categories }: { categories: CategoryMonth[] }) {
   const most = Math.max(...shown.map((c) => Math.max(c.spent, c.budget)));
   const at = (value: number) => `${(value / most) * 100}%`;
 
+  if (shown.length === 0) return <p>Ninguna categoría tiene gasto contado ni presupuesto.</p>;
+
   return (
     <>
       {shown.some((c) => c.budget > 0) && <p className="muted">La raya marca el presupuesto.</p>}

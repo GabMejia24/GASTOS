@@ -61,6 +61,7 @@ describe('the percentage of a part', () => {
     [1, 3, '33 %'],
     [2, 3, '67 %'],
     [1, 100, '1 %'],
+    [0.29, 29, '1 %'],
     [1, 101, 'menos de 1 %'],
     [1, 1, '100 %'],
   ])('%d of %d is %s', (part, whole, text) => {

@@ -28,8 +28,10 @@ function partsOf({ top, others, othersCount }: MonthTop): Part[] {
 /** The ring is only to look at and to point at: the list beside it says everything. */
 export function SpendingDonut({ data }: { data: MonthTop }) {
   const navigate = useNavigate();
-  /** The part pointed at, or whose row is. */
-  const [active, setActive] = useState<string | null>(null);
+  /** The part pointed at, or whose row is; and the one whose row shows the focus. */
+  const [pointed, setPointed] = useState<string | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
+  const active = pointed ?? focused;
   const { totalPositive, refunds } = data;
   const parts = partsOf(data);
   const found = arcs(parts.map((part) => part.spent));
@@ -57,8 +59,8 @@ export function SpendingDonut({ data }: { data: MonthTop }) {
                     .filter(Boolean)
                     .join(' ')}
                   data-to={to ?? undefined}
-                  onPointerEnter={() => setActive(key)}
-                  onPointerLeave={() => setActive(null)}
+                  onPointerEnter={() => setPointed(key)}
+                  onPointerLeave={() => setPointed(null)}
                   onClick={to ? () => void navigate(to) : undefined}
                 />
               ))}
@@ -84,10 +86,11 @@ export function SpendingDonut({ data }: { data: MonthTop }) {
                 <li
                   key={key}
                   className={active === key ? 'active' : undefined}
-                  onMouseEnter={() => setActive(key)}
-                  onMouseLeave={() => setActive(null)}
-                  onFocus={() => setActive(key)}
-                  onBlur={() => setActive(null)}
+                  onMouseEnter={() => setPointed(key)}
+                  onMouseLeave={() => setPointed(null)}
+                  // Not after a tap, such as on coming back: nothing there would undo it.
+                  onFocus={(event) => event.target.matches(':focus-visible') && setFocused(key)}
+                  onBlur={() => setFocused(null)}
                 >
                   {to ? (
                     <Link className="chart-row" to={to}>
@@ -102,11 +105,8 @@ export function SpendingDonut({ data }: { data: MonthTop }) {
           </ul>
         </div>
       )}
-      {refunds < 0 && (
-        <p className="note">
-          El anillo no incluye {formatMoney(-refunds)} en devoluciones que superan el gasto de su categoría. Por eso
-          su total no coincide con el de Inicio.
-        </p>
+      {refunds < 0 && parts.length > 0 && (
+        <p className="note">En el anillo no están las devoluciones por {formatMoney(-refunds)}.</p>
       )}
     </>
   );

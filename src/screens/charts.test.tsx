@@ -65,6 +65,13 @@ const ringCard = () => within(card(RING));
 const rows = (name: string) => within(card(name)).getAllByRole('link');
 const parts = () => [...card(RING).querySelectorAll<SVGPathElement>('svg path')];
 const drawn = (name: string) => ringCard().findByRole('link', { name: new RegExp(name) });
+/** jsdom does not say whether the focus came from the keyboard: the test does. */
+function focusVisible(visible: boolean) {
+  const real = Element.prototype.matches;
+  vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+    return selector === ':focus-visible' ? visible : real.call(this, selector);
+  });
+}
 const navLink = (name: string) => within(screen.getByRole('navigation')).getByRole('link', { name });
 const bars = (link: HTMLElement) => [...link.querySelectorAll<HTMLElement>('.fill')].map((bar) => bar.style.width);
 const text = (element: HTMLElement) => element.textContent!.replace(/\s+/g, ' ').trim();
@@ -105,6 +112,41 @@ describe('the charts tab', () => {
     expect(db.names().filter((n) => n === 'fin_month_top' || n === 'fin_month_comparison')).toEqual([]);
   });
 
+  it.each([
+    ['held movements', { held: 2 }],
+    ['dollars without a rate', { missingRate: true }],
+  ])('draws the cards, each saying it has nothing, with only %s', async (_, extra) => {
+    await setup({ spent: {}, movements: [], budgets: {}, ...extra });
+    expect(screen.queryByText(/Todavía no hay gastos/)).not.toBeInTheDocument();
+    expect(await ringCard().findByText('No hay gastos que dibujar en el anillo.')).toBeInTheDocument();
+    expect(within(card(BARS)).getByText('Ninguna categoría tiene gasto contado ni presupuesto.')).toBeInTheDocument();
+    expect(
+      await within(card(BOTH)).findByText('Hasta el día 20 no hay gastos contados en enero ni en diciembre.'),
+    ).toBeInTheDocument();
+    expect(within(card(BOTH)).queryByRole('list')).not.toBeInTheDocument();
+  });
+
+  it('gives the notice in the comparison when only the previous month lacks a rate', async () => {
+    await setup({
+      rates: {},
+      movements: [row('comida', 500), row('comida', 20, { currency: 'USD', occurred_on: '2026-12-10' })],
+    });
+    const notice = await within(card(BOTH)).findByText('Hay montos en dólares sin contar.');
+    expect(within(card(BOTH)).getByRole('link', { name: 'Escribe la tasa del dólar' })).toHaveAttribute('href', '/ajustes');
+    expect(screen.getAllByText('Hay montos en dólares sin contar.')).toEqual([notice]);
+  });
+
+  it('gives it only once when Inicio gives it too', async () => {
+    await setup({
+      rates: {},
+      missingRate: true,
+      movements: [row('comida', 500), row('comida', 20, { currency: 'USD', occurred_on: '2026-12-10' })],
+    });
+    await within(card(BOTH)).findAllByRole('link');
+    expect(screen.getAllByText('Hay montos en dólares sin contar.')).toHaveLength(1);
+    expect(within(card(BOTH)).queryByText('Hay montos en dólares sin contar.')).not.toBeInTheDocument();
+  });
+
   it('gives the notice of Inicio about dollars without a rate', async () => {
     await setup({ missingRate: true });
     expect(screen.getByText('Hay montos en dólares sin contar.')).toBeInTheDocument();
@@ -125,11 +167,13 @@ describe('where most was spent', () => {
     expect(ringCard().queryByText('Otras')).not.toBeInTheDocument();
   });
 
-  it('names the refunds that are not in the ring', async () => {
+  it('names the refunds that are not in the ring, and promises nothing about Inicio', async () => {
     await setup();
     await drawn('Comida');
-    expect(ringCard().getByText(/devoluciones/)).toHaveTextContent('RD$ 40.00');
-    expect(ringCard().getByText(/devoluciones/)).toHaveTextContent('Inicio');
+    expect(ringCard().getByText(/devoluciones/).textContent).toBe(
+      'En el anillo no están las devoluciones por RD$ 40.00.',
+    );
+    expect(card(RING)).not.toHaveTextContent('Inicio');
   });
 
   it('says nothing of refunds without them', async () => {
@@ -162,10 +206,11 @@ describe('where most was spent', () => {
     await setup({ movements: [row('salud', 40, { type: 'refund' })] });
     expect(await ringCard().findByText('No hay gastos que dibujar en el anillo.')).toBeInTheDocument();
     expect(card(RING).querySelector('svg')).toBeNull();
-    expect(ringCard().getByText(/devoluciones/)).toHaveTextContent('RD$ 40.00');
+    expect(ringCard().queryByText(/devoluciones/)).not.toBeInTheDocument();
   });
 
   it.each(['hovering', 'focusing'])('highlights the part of a row by %s it', async (way) => {
+    focusVisible(true);
     await setup();
     const link = await drawn('Transporte');
     const on = () => (way === 'hovering' ? fireEvent.mouseEnter(link.closest('li')!) : act(() => link.focus()));
@@ -175,6 +220,29 @@ describe('where most was spent', () => {
     expect(parts()[1]).not.toHaveClass('faded');
     off();
     expect(parts()[0]).not.toHaveClass('faded');
+  });
+
+  it('highlights nothing for a focus that is not shown, as after a tap', async () => {
+    focusVisible(false);
+    await setup();
+    const link = await drawn('Transporte');
+    act(() => link.focus());
+    expect(parts()[0]).not.toHaveClass('faded');
+    expect(link.closest('li')).not.toHaveClass('active');
+  });
+
+  it('keeps the highlight of the focused row when the mouse leaves another', async () => {
+    focusVisible(true);
+    await setup();
+    const focused = await drawn('Transporte');
+    const other = await drawn('Comida');
+    act(() => focused.focus());
+    fireEvent.mouseEnter(other.closest('li')!);
+    expect(parts()[1]).toHaveClass('faded');
+    fireEvent.mouseLeave(other.closest('li')!);
+    expect(parts()[1]).not.toHaveClass('faded');
+    expect(parts()[0]).toHaveClass('faded');
+    expect(focused.closest('li')).toHaveClass('active');
   });
 
   it('highlights the row of a part, and opens its category on a click', async () => {
@@ -234,6 +302,13 @@ describe('spending by category', () => {
 describe('this month and the previous one', () => {
   const both = (name = BOTH) => within(card(name));
 
+  it('keeps each amount of the sentence with its currency', async () => {
+    await setup();
+    const sentence = await both().findByText(/^Hasta el día 20 llevas/);
+    expect(sentence.textContent).toContain('llevas RD$\u00a0710.00;');
+    expect(sentence.textContent).toContain('altura, RD$\u00a0300.00.');
+  });
+
   it('compares up to the same day, with a legend and both amounts in each row', async () => {
     await setup();
     expect(
@@ -245,7 +320,7 @@ describe('this month and the previous one', () => {
     ]);
     const food = rows(BOTH)[0]!;
     expect(food).toHaveAttribute('href', '/categoria/comida');
-    expect(text(food)).toBe('ComidaEnero: RD$ 500.00Diciembre: RD$ 300.00');
+    expect(text(food)).toBe('Comida Enero: RD$ 500.00 Diciembre: RD$ 300.00');
     // One scale over both months.
     expect(bars(food)).toEqual(['100%', '60%']);
     const health = rows(BOTH).find((l) => l.textContent!.startsWith('Salud'))!;
@@ -381,6 +456,25 @@ describe('going into a category from the charts', () => {
     expect(y).toBe(50);
     expect(rows(RING)[0]).toHaveFocus();
     expect(brought).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['under the floating bar', '110px', 1],
+    ['clear of it', '0px', 0],
+  ])('brings into view a row that ends up %s', async (_, reserved, times) => {
+    document.documentElement.style.scrollPaddingBottom = reserved;
+    try {
+      const { user } = await setup();
+      await drawn('Comida');
+      await user.click(rows(BARS)[0]!);
+      // Inside the window, whose height is 768, but low.
+      vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(() => new DOMRect(0, 700, 300, 44));
+      await back();
+      await waitFor(() => expect(heading()).toHaveTextContent('Gráficas'));
+      expect(brought).toHaveBeenCalledTimes(times);
+    } finally {
+      document.documentElement.style.scrollPaddingBottom = '';
+    }
   });
 
   it('keeps apart the places of Inicio and of the charts', async () => {

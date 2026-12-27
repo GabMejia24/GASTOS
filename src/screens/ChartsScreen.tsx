@@ -11,17 +11,19 @@ import { Screen } from '@/screens/Screen';
 
 export function ChartsScreen() {
   const { month, summary } = useFinance();
-  const spent = summary.categories.some((c) => c.spent !== 0);
+  const { categories, held, missingRate } = summary;
+  // What does not count yet is still something that happened this month.
+  const moved = categories.some((c) => c.spent !== 0) || held > 0 || missingRate;
 
   return (
     <Screen title="Gráficas">
       <MonthNav />
-      {summary.missingRate && <MissingRate />}
-      {spent ? (
+      {missingRate && <MissingRate />}
+      {moved ? (
         <>
           <Ring month={month} />
           <ChartCard title="Gasto por categoría">
-            <CategoryBars categories={summary.categories} />
+            <CategoryBars categories={categories} />
           </ChartCard>
           <Comparison month={month} />
         </>
@@ -45,6 +47,7 @@ function Ring({ month }: { month: string }) {
 }
 
 function Comparison({ month }: { month: string }) {
+  const { summary } = useFinance();
   const read = useRead(`comparison|${month}`, (api) => api.comparison(month), { keep: true });
   const title =
     month === currentMonth()
@@ -53,7 +56,13 @@ function Comparison({ month }: { month: string }) {
 
   return (
     <ReadCard title={title} read={read}>
-      {(data) => <MonthsComparison data={data} />}
+      {(data) => (
+        <>
+          <MonthsComparison data={data} />
+          {/* The screen already says it when this month is the one short of a rate. */}
+          {data.missingRate && !summary.missingRate && <MissingRate className="callout" />}
+        </>
+      )}
     </ReadCard>
   );
 }

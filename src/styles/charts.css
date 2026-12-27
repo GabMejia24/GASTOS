@@ -12,6 +12,10 @@
   padding: 0;
 }
 
+.chart .callout {
+  margin-top: 12px;
+}
+
 .chart .note {
   padding: 12px 0 0;
 }

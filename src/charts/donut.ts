@@ -57,5 +57,6 @@ export function ringPath({ start, end }: Arc): string {
 /** A whole percentage, only to show: they need not add up to 100. */
 export function percentText(part: number, whole: number): string {
   const percent = (part / whole) * 100;
-  return percent < 1 ? 'menos de 1\u00a0%' : `${Math.round(percent)}\u00a0%`;
+  // The margin is for floating point: 0.29 of 29 is 1 %.
+  return percent < 1 - 1e-9 ? 'menos de 1\u00a0%' : `${Math.round(percent)}\u00a0%`;
 }

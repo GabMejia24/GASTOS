@@ -54,6 +54,9 @@ type Finance = Data & {
   run: (change: (api: FinanceApi) => Promise<void>) => Promise<Result>;
 };
 
+/** An answer of such a read, with the version of the data when it was asked for. */
+type Kept = { data: unknown; version: number; request: number };
+
 /** For reads that are not part of the data every screen has. */
 type Source = {
   /** Changes with every successful read of the data: what was read besides it may be old. */
@@ -63,7 +66,7 @@ type Source = {
   /** Asks the database, only if it would be as this account. */
   ask: <T>(question: (api: FinanceReader) => Promise<T>) => Promise<T>;
   /** Answers worth showing again while they are read anew, by key. They go with the account. */
-  kept: Map<string, unknown>;
+  kept: Map<string, Kept>;
 };
 
 const FinanceContext = createContext<(Finance & Source & { notice: string }) | null>(null);
@@ -95,7 +98,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   const alive = useRef(true);
   const [api] = useState(() => createFinanceApi(client, () => alive.current));
   const [state, setState] = useState<State>({ status: 'loading' });
-  const [kept] = useState(() => new Map<string, unknown>());
+  const [kept] = useState(() => new Map<string, Kept>());
   /** Today, held so that what depends on the date is shown again when it changes. */
   const [day, setDay] = useState(() => currentDay());
   /** The month the newest read asks for. */

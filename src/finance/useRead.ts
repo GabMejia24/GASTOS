@@ -18,11 +18,14 @@ type Held<T> = { key: string; status: ReadStatus; data: T | null; stale: boolean
 
 const nothing = <T>(key: string): Held<T> => ({ key, status: 'loading', data: null, stale: false });
 
+/** Counts the requests, to tell which of two answers was asked for later. */
+let requests = 0;
+
 /**
  * Reads something besides the data of `useFinance`, when `key` changes and after each new read
  * of that data. `key` must say everything `question` asks for: a new `question` alone reads
  * nothing. With `keep`, the last answer to a key is shown at once the next time, while it is
- * read anew.
+ * read anew, unless the data of `useFinance` was read again since it was asked for.
  */
 export function useRead<T>(
   key: string,
@@ -30,8 +33,10 @@ export function useRead<T>(
   { keep = false } = {},
 ): Read<T> {
   const { ask, version, stale: sourceStale, kept } = useReadSource();
-  const first = (): Held<T> =>
-    keep && kept.has(key) ? { key, status: 'ready', data: kept.get(key) as T, stale: false } : nothing(key);
+  const first = (): Held<T> => {
+    const last = keep ? kept.get(key) : undefined;
+    return last?.version === version ? { key, status: 'ready', data: last.data as T, stale: false } : nothing(key);
+  };
   const [held, setHeld] = useState<Held<T>>(first);
   // Dropped while rendering, so no frame shows the data of one key under another.
   if (held.key !== key) setHeld(first());
@@ -49,6 +54,7 @@ export function useRead<T>(
     if (running.current?.of === of) return;
     const own = { of };
     running.current = own;
+    const request = ++requests;
     setHeld((before) => (before.status === 'failed' ? nothing(key) : before));
     const arrived = (next: (before: Held<T>) => Held<T>) => {
       if (running.current !== own) return;
@@ -56,11 +62,11 @@ export function useRead<T>(
       setHeld(next);
     };
     ask(question).then(
-      (data) =>
-        arrived(() => {
-          if (keep) kept.set(key, data);
-          return { key, status: 'ready', data, stale: false };
-        }),
+      (data) => {
+        // Also when the reader left, but never over the answer to a later request.
+        if (keep && !((kept.get(key)?.request ?? 0) > request)) kept.set(key, { data, version, request });
+        arrived(() => ({ key, status: 'ready', data, stale: false }));
+      },
       // The key may have changed on screen before its own read starts.
       () =>
         arrived((before) => {
