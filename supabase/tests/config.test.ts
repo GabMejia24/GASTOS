@@ -284,6 +284,17 @@ describe('accounts', () => {
     expect(await all(db, 'select id from public.fin_accounts where archived_at is null')).toEqual([{ id: old }]);
   });
 
+  it('edits an archived account whose ending was reused, but does not bring it back', async () => {
+    const { db } = context();
+    const old = await saveAccount(db);
+    await call(db, 'fin_archive_account($1, true)', [old]);
+    await saveAccount(db);
+    await saveAccount(db, { id: old, name: 'Vieja' });
+    expect(await all(db, 'select name from public.fin_accounts where id = $1', [old])).toEqual([{ name: 'Vieja' }]);
+    expect(await endingsOf(db, old)).toEqual(['1111']);
+    await fails(db, a, 'select public.fin_archive_account($1, false)', [old], 'P0001', 'ending_taken');
+  });
+
   it('does not change the kind of an account', async () => {
     const { db } = context();
     const id = await saveAccount(db);

@@ -269,9 +269,11 @@ declare
   v_user uuid := public.fin_lock();
   v_id uuid := p_id;
   v_kind text;
+  v_archived timestamptz;
 begin
   if p_id is not null then
-    select a.kind into v_kind from public.fin_accounts a where a.id = p_id and a.user_id = v_user;
+    select a.kind, a.archived_at into v_kind, v_archived from public.fin_accounts a
+     where a.id = p_id and a.user_id = v_user;
     if not found then
       raise exception 'not_found';
     end if;
@@ -286,7 +288,10 @@ begin
   if p_limit_dop = 'NaN' or p_limit_usd = 'NaN' then
     raise exception 'invalid_amount';
   end if;
-  perform public.fin_require_free_endings(v_user, p_id, p_bank, p_endings);
+  -- An archived account may share an ending; restoring it checks again.
+  if v_archived is null then
+    perform public.fin_require_free_endings(v_user, p_id, p_bank, p_endings);
+  end if;
 
   if p_id is null then
     insert into public.fin_accounts (
