@@ -377,6 +377,11 @@ const ICONS = {
       </>
     ),
   },
+  navGraficas: {
+    viewBox: '0 0 22 22',
+    strokeWidth: 1.6,
+    body: <path d="M3 19h16M6 15.500v-5M11 15.500V4M16 15.500V8" />,
+  },
   // The strokes of "cartera", in its own viewBox.
   navCuentas: {
     viewBox: '0 0 24 24',

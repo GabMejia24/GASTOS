@@ -73,11 +73,19 @@ export function monthName(month: string): string {
   return `${NAMES[index]} de ${year}`;
 }
 
+/** The name alone: 'Enero'. */
+export const monthWord = (month: string): string => NAMES[split(month).index]!;
+
+/** How many days it has. */
+export function monthLength(month: string): number {
+  const { year, index } = split(month);
+  // Day 0 of the next month is the last of this one.
+  return new Date(Date.UTC(year, index + 1, 0)).getUTCDate();
+}
+
 /** Days left counting today, or null when the month is not the current one. */
 export function daysLeft(month: string, now = new Date()): number | null {
   const current = partsOf(now);
   if (month !== current.month) return null;
-  const { year, index } = split(month);
-  // Day 0 of the next month is the last of this one.
-  return new Date(Date.UTC(year, index + 1, 0)).getUTCDate() - current.day + 1;
+  return monthLength(month) - current.day + 1;
 }

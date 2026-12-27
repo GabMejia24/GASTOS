@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import { BudgetBar } from '@/finance/BudgetBar';
 import { useFinance } from '@/finance/FinanceProvider';
+import { MissingRate } from '@/finance/MissingRate';
 import { formatMoney } from '@/finance/money';
 import { MonthNav } from '@/finance/MonthNav';
 import { daysLeft } from '@/finance/months';
@@ -24,14 +25,7 @@ function Month() {
     <>
       <MonthNav />
       <Figure month={month} summary={summary} />
-      {missingRate && (
-        <div className="card home-notice">
-          <p>Hay montos en dólares sin contar.</p>
-          <Link className="link" to="/ajustes">
-            Escribe la tasa del dólar
-          </Link>
-        </div>
-      )}
+      {missingRate && <MissingRate />}
       {held > 0 && (
         <p className="card home-notice">
           {held} {held === 1 ? 'movimiento' : 'movimientos'} sin contar

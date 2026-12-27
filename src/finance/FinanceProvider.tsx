@@ -62,6 +62,8 @@ type Source = {
   stale: boolean;
   /** Asks the database, only if it would be as this account. */
   ask: <T>(question: (api: FinanceReader) => Promise<T>) => Promise<T>;
+  /** Answers worth showing again while they are read anew, by key. They go with the account. */
+  kept: Map<string, unknown>;
 };
 
 const FinanceContext = createContext<(Finance & Source & { notice: string }) | null>(null);
@@ -93,6 +95,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   const alive = useRef(true);
   const [api] = useState(() => createFinanceApi(client, () => alive.current));
   const [state, setState] = useState<State>({ status: 'loading' });
+  const [kept] = useState(() => new Map<string, unknown>());
   /** Today, held so that what depends on the date is shown again when it changes. */
   const [day, setDay] = useState(() => currentDay());
   /** The month the newest read asks for. */
@@ -274,13 +277,14 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
             notice: state.notice,
             version: state.version,
             ask,
+            kept,
             setMonth,
             reload,
             run,
           }
         : null,
     // `day` is not handed out: it is here so that the screens count the days again.
-    [state, day, ask, setMonth, reload, run],
+    [state, day, ask, kept, setMonth, reload, run],
   );
 
   if (value) return <FinanceContext value={value}>{children}</FinanceContext>;

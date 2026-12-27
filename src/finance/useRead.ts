@@ -21,13 +21,20 @@ const nothing = <T>(key: string): Held<T> => ({ key, status: 'loading', data: nu
 /**
  * Reads something besides the data of `useFinance`, when `key` changes and after each new read
  * of that data. `key` must say everything `question` asks for: a new `question` alone reads
- * nothing.
+ * nothing. With `keep`, the last answer to a key is shown at once the next time, while it is
+ * read anew.
  */
-export function useRead<T>(key: string, question: (api: FinanceReader) => Promise<T>): Read<T> {
-  const { ask, version, stale: sourceStale } = useReadSource();
-  const [held, setHeld] = useState<Held<T>>(() => nothing(key));
+export function useRead<T>(
+  key: string,
+  question: (api: FinanceReader) => Promise<T>,
+  { keep = false } = {},
+): Read<T> {
+  const { ask, version, stale: sourceStale, kept } = useReadSource();
+  const first = (): Held<T> =>
+    keep && kept.has(key) ? { key, status: 'ready', data: kept.get(key) as T, stale: false } : nothing(key);
+  const [held, setHeld] = useState<Held<T>>(first);
   // Dropped while rendering, so no frame shows the data of one key under another.
-  if (held.key !== key) setHeld(nothing(key));
+  if (held.key !== key) setHeld(first());
 
   const latest = useRef({ key, version, question });
   useLayoutEffect(() => {
@@ -49,7 +56,11 @@ export function useRead<T>(key: string, question: (api: FinanceReader) => Promis
       setHeld(next);
     };
     ask(question).then(
-      (data) => arrived(() => ({ key, status: 'ready', data, stale: false })),
+      (data) =>
+        arrived(() => {
+          if (keep) kept.set(key, data);
+          return { key, status: 'ready', data, stale: false };
+        }),
       // The key may have changed on screen before its own read starts.
       () =>
         arrived((before) => {
@@ -57,11 +68,11 @@ export function useRead<T>(key: string, question: (api: FinanceReader) => Promis
           return before.data === null ? { ...before, status: 'failed' } : { ...before, stale: true };
         }),
     );
-  }, [ask]);
+  }, [ask, keep, kept]);
 
   useEffect(start, [start, key, version]);
 
-  const shown = held.key === key ? held : nothing<T>(key);
+  const shown = held.key === key ? held : first();
 
   // Stale data of the provider means it reads again by itself when the network returns, and
   // that read brings this one: asking here too would ask twice.

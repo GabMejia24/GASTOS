@@ -16,6 +16,15 @@
   --tint: #7676801f;
   /* What a modal sheet covers. */
   --scrim: #1c1c1e66;
+  /* Chart marks, never text. The ring takes the five in this order, by size. */
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
+  --chart-bar: var(--chart-1);
+  /* The previous month: a grey with 3:1 on sheet. */
+  --chart-previous: #8b8b92;
 
   --shadow-bar: 0 0 0 0.5px #00000012, 0 10px 30px #00000021;
   --shadow-logo: 0 14px 30px #d6331f52;

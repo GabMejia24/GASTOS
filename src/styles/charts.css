@@ -1,0 +1,213 @@
+/* Gráficas: the ring, the bars by category and the two months. */
+
+.chart > h3 {
+  margin-bottom: 12px;
+}
+
+.chart-notice {
+  margin-bottom: 8px;
+}
+
+.chart-notice .link {
+  padding: 0;
+}
+
+.chart .note {
+  padding: 12px 0 0;
+}
+
+.donut {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 12px 18px;
+}
+
+.ring {
+  position: relative;
+  flex: none;
+  /* Grows with the text, so the amount stays inside the hole. */
+  width: 12.5rem;
+  max-width: 100%;
+}
+
+.ring svg {
+  display: block;
+  width: 100%;
+}
+
+.ring path {
+  transition: opacity var(--motion) var(--ease);
+}
+
+/* The gap between parts: 2px of the card, however the ring is scaled. */
+.ring path.apart {
+  stroke: var(--sheet);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.ring path.opens {
+  cursor: pointer;
+}
+
+.ring path.faded {
+  opacity: 0.35;
+}
+
+/* Over the hole of the ring, letting the pointer through to the parts. */
+.total {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 0 18%;
+  text-align: center;
+  pointer-events: none;
+}
+
+.total strong {
+  font-family: var(--font-title);
+  /* The viewport limit keeps the amount inside the hole on a narrow phone. */
+  font-size: min(1.25rem, 6vw);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.total strong.long {
+  font-size: min(1rem, 4.5vw);
+}
+
+.total span {
+  color: var(--muted);
+  font-size: min(0.875rem, 4.5vw);
+}
+
+.parts,
+.bars,
+.legend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.parts {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.parts li,
+.bars li {
+  border-top: 1px solid var(--line);
+}
+
+.parts li.active {
+  background: var(--tint);
+}
+
+.chart-row {
+  display: flex;
+  min-height: 44px;
+  padding: 9px 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.chart-row:active {
+  opacity: 0.6;
+}
+
+/* With large text or a long amount, the amount drops below instead of leaving the card. */
+.parts .chart-row {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  padding-inline: 4px;
+}
+
+.parts .what {
+  flex-basis: 90px;
+}
+
+.swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.bars .chart-row {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bars .name {
+  font-weight: 600;
+}
+
+.bars .amounts span {
+  white-space: nowrap;
+}
+
+/* Bars grow from a square baseline to a rounded end. */
+.track {
+  position: relative;
+  display: block;
+  height: 12px;
+}
+
+.track .fill {
+  display: block;
+  min-width: 2px;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+  background: var(--chart-bar);
+}
+
+/* The budget: a line a little taller than the bar, edged so it shows over it too. */
+.track .mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  left: min(var(--at), 100% - 2px);
+  width: 2px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--sheet);
+}
+
+.series {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.series .track {
+  height: 6px;
+}
+
+.track .fill.now,
+.swatch.now {
+  background: var(--chart-bar);
+}
+
+.track .fill.before,
+.swatch.before {
+  background: var(--chart-previous);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 10px 0 8px;
+  font-size: 0.9375rem;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -322,18 +322,19 @@ describe('page titles', () => {
 describe('navigation', () => {
   const links = [
     ['Inicio', '/'],
+    ['Gráficas', '/graficas'],
     ['Cuentas', '/cuentas'],
     ['Ajustes', '/ajustes'],
   ] as const;
 
-  it('has the three sections once signed in', async () => {
+  it('has the four sections once signed in', async () => {
     setup({ signedIn: true });
     const nav = await screen.findByRole('navigation');
     for (const [name, path] of links) {
       expect(within(nav).getByRole('link', { name })).toHaveAttribute('href', path);
     }
-    // Three links on the whole page: no section is offered twice.
-    expect(screen.getAllByRole('link')).toHaveLength(3);
+    // Four links on the whole page: no section is offered twice.
+    expect(screen.getAllByRole('link')).toHaveLength(4);
   });
 
   it.each(links)('opens %s with its title', async (name, path) => {

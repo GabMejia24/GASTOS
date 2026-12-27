@@ -4,6 +4,7 @@ import '@/styles/motion.css';
 import '@/styles/home.css';
 import '@/styles/accounts.css';
 import '@/styles/category.css';
+import '@/styles/charts.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from '@/App';

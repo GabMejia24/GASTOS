@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ICON_NAMES, Icon } from './icons';
 
 // Los 37 iconos para elegir y los 5 de navegación (secciones y meses).
-const ICON_COUNT = 42;
+const ICON_COUNT = 43;
 
 describe('Icon', () => {
   it('lista todos los iconos', () => {

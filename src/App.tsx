@@ -11,6 +11,7 @@ import { FinanceProvider } from '@/finance/FinanceProvider';
 import type { Config } from '@/lib/config';
 import { AccountsScreen } from '@/screens/AccountsScreen';
 import { CategoryScreen } from '@/screens/CategoryScreen';
+import { ChartsScreen } from '@/screens/ChartsScreen';
 import { HomeScreen } from '@/screens/HomeScreen';
 import { SettingsScreen } from '@/screens/SettingsScreen';
 import { SetupScreen } from '@/screens/SetupScreen';
@@ -73,6 +74,7 @@ function Screens({ client, allowSignup }: { client: Client & DataClient; allowSi
       <Routes>
         <Route element={<Shell />}>
           <Route path="/" element={<HomeScreen />} />
+          <Route path="/graficas" element={<ChartsScreen />} />
           <Route path="/categoria/:id" element={<CategoryScreen />} />
           <Route path="/cuentas" element={<AccountsScreen />} />
           <Route path="/ajustes" element={<SettingsScreen />} />

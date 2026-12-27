@@ -134,3 +134,16 @@ describe('base styles', () => {
     expect(rule('.update')).not.toMatch(/position/);
   });
 });
+
+describe('chart styles', () => {
+  it.each(['--chart-1', '--chart-previous', '--ink'])('marks bars with at least 3:1 against the card: %s', (name) => {
+    expect(contrast(token(name), token('--sheet'))).toBeGreaterThanOrEqual(3);
+  });
+
+  it('keeps the charts to the tokens, with rows of at least 44px', async () => {
+    const fs = await vi.importActual<{ readFileSync: (path: string, encoding: 'utf8') => string }>('node:fs');
+    const charts = fs.readFileSync('src/styles/charts.css', 'utf8').replaceAll('\r', '');
+    expect(charts).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|--seal|--link/i);
+    expect(rule('.chart-row', charts)).toContain('min-height: 44px');
+  });
+});
