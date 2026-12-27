@@ -1,16 +1,8 @@
-import { useNavigate } from 'react-router';
-import { useAuth } from '@/auth/AuthProvider';
+import { useLeave } from '@/auth/useLeave';
 import { Screen } from '@/screens/Screen';
 
 export function SettingsScreen() {
-  const { signOut } = useAuth();
-  const navigate = useNavigate();
-
-  async function leave() {
-    // So the next sign in starts at Inicio.
-    await navigate('/', { replace: true });
-    signOut();
-  }
+  const leave = useLeave();
 
   return (
     <Screen title="Ajustes">

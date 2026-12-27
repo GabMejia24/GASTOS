@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useLeave } from '@/auth/useLeave';
 import { createFinanceApi, type DataClient, type FinanceApi } from '@/finance/api';
 import {
   errorMessage,
@@ -71,12 +72,16 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   const shown = useRef<Wanted | null>(null);
   const sequence = useRef(0);
   const latest = useRef<Promise<{ error?: unknown }>>(Promise.resolve({}));
-  const started = useRef(false);
   /** A change was saved and nothing read after it has arrived. */
   const unread = useRef(false);
+  /** Nothing was read, or what is shown may be old: worth reading when the network returns. */
+  const behind = useRef(false);
+  behind.current = state.status === 'failed' || (state.status === 'ready' && state.notice !== '');
+  const leave = useLeave();
 
   /**
    * Reads everything for the wanted month, so the month and its numbers change together.
+   * It never writes: opening the app must leave the account as it was.
    * Only the newest read counts: an older one resolves with the outcome of the newest.
    * A `quiet` read leaves no notice when it fails, because its caller says so.
    */
@@ -89,10 +94,6 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
         // Without a usable session the request would go out as nobody. Offline, asking for the
         // session can take as long as the client keeps trying to refresh it.
         if (!navigator.onLine || !(await signedIn())) throw { code: '', message: 'Failed to fetch' };
-        if (!started.current) {
-          await api.start();
-          started.current = true;
-        }
         const [summary, categories, accounts, balances] = await Promise.all([
           api.summary(asked.month),
           api.categories(),
@@ -167,10 +168,15 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
     const refresh = () => {
       if (document.visibilityState === 'visible') void reload();
     };
+    const reconnected = () => {
+      if (behind.current) void reload();
+    };
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('online', reconnected);
     return () => {
       alive.current = false;
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', reconnected);
     };
   }, [read, reload]);
 
@@ -200,6 +206,10 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
           <p role="alert">{LOAD_FAILED}</p>
           <button className="button" type="button" onClick={() => void reload()}>
             Volver a intentar
+          </button>
+          {/* Whatever keeps the data from loading must not keep the user in. */}
+          <button className="button secondary" type="button" onClick={() => void leave()}>
+            Salir de la sesión
           </button>
         </>
       )}

@@ -313,6 +313,11 @@ h1:focus-visible {
   text-align: center;
 }
 
+.loading .button {
+  display: block;
+  margin: 16px auto 0;
+}
+
 /* Frame: floating tab bar on phones, sidebar from 900px */
 
 .shell {

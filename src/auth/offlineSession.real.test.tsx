@@ -118,6 +118,8 @@ describe('opening without a connection with the access expired', () => {
     expectStillSignedIn();
   });
 
+  // The client repeats a failed refresh's answer for a minute, so the reload made on reconnecting
+  // finds no session yet; the button works once the client has refreshed.
   it('refreshes when the network is back, and then loads on retrying', async () => {
     await usedAndClosed();
     setOnline(false);
@@ -129,6 +131,16 @@ describe('opening without a connection with the access expired', () => {
     expect(network.calls.some((call) => call.includes('grant_type=refresh_token'))).toBe(true);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await user.click(screen.getByRole('button', { name: 'Volver a intentar' }));
+    expect(await screen.findByRole('navigation')).toBeInTheDocument();
+  });
+
+  it('loads by itself when the network is back and the access is still good', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(session()));
+    setOnline(false);
+    open();
+    await pass(1000);
+    expectStillSignedIn();
+    setOnline(true);
     expect(await screen.findByRole('navigation')).toBeInTheDocument();
   });
 
@@ -145,13 +157,11 @@ describe('opening without a connection with the access expired', () => {
   });
 
   it('does not bring back a session that was signed out', async () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(session()));
-    open();
-    await screen.findByRole('navigation');
+    await usedAndClosed();
     setOnline(false);
-    await pass(2 * 3_600_000);
+    open();
+    await pass(0);
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    await user.click(screen.getByRole('link', { name: 'Ajustes' }));
     await user.click(screen.getByRole('button', { name: 'Salir de la sesión' }));
     expect(await screen.findByLabelText('Correo')).toBeInTheDocument();
     await pass(120_000);

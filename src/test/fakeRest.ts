@@ -3,7 +3,6 @@ export function fakeRest(address: string): Response | null {
   if (!address.includes('/rest/v1/')) return null;
   const json = (body: unknown) =>
     new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-  if (address.includes('/rpc/fin_start')) return new Response(null, { status: 204 });
   if (!address.includes('/rpc/fin_month_summary')) return json([]);
   return json({
     month: '2027-03-01',

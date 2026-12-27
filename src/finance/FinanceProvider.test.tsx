@@ -79,12 +79,13 @@ function setup({ db = createFakeDb(seed()), signedIn = vi.fn(async () => true), 
     </AuthProvider>
   );
   const view = render(strict ? <StrictMode>{tree}</StrictMode> : tree);
-  return { db, signedIn, user: userEvent.setup(), unmount: view.unmount };
+  return { db, signedIn, auth: auth.auth, user: userEvent.setup(), unmount: view.unmount };
 }
 
 const ready = () => screen.findByLabelText('Presupuesto');
 const becomeVisible = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
 const offline = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+const backOnline = () => act(async () => void window.dispatchEvent(new Event('online')));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -96,18 +97,27 @@ afterEach(() => {
 });
 
 describe('loading', () => {
-  it('starts the account, then shows the current month', async () => {
+  it('shows the current month', async () => {
     const { db } = setup();
     expect(screen.getByRole('status')).toHaveTextContent('Cargando');
     await ready();
     expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
-    expect(db.names()).toEqual(['fin_start', ...READS]);
+    expect(db.names()).toEqual(READS);
     expect(finance.status).toBe('ready');
     expect(finance.stale).toBe(false);
     expect(finance.accounts).toEqual([
       expect.objectContaining({ id: 'wallet', kind: 'cash', endings: [], hasUsdLine: false, limitDop: null, archived: false }),
     ]);
     expect(finance.categories).toEqual([{ id: 'food', name: 'Comida', icon: 'cubiertos', role: null, archived: false }]);
+  });
+
+  it('writes nothing for an account without categories, which ends ready and empty', async () => {
+    const { db } = setup({ db: createFakeDb() });
+    await ready();
+    // Only reads: the first categories are the user's choice.
+    expect(db.names()).toEqual(READS);
+    expect(finance.status).toBe('ready');
+    expect(finance.categories).toEqual([]);
   });
 
   it('works when React mounts the effects twice', async () => {
@@ -126,7 +136,7 @@ describe('loading', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it.each(['fin_start', ...READS])('does not show half the data when %s fails', async (name) => {
+  it.each(READS)('does not show half the data when %s fails', async (name) => {
     const db = createFakeDb(seed());
     db.fail(name, { code: '42501', message: 'permission denied' });
     setup({ db });
@@ -140,13 +150,13 @@ describe('loading', () => {
   });
 
   it('sends nothing once it is gone', async () => {
-    const db = createFakeDb(seed());
-    const start = db.hold('fin_start');
-    const { unmount } = setup({ db });
-    await waitFor(() => expect(start.waiting()).toBe(1));
+    let answer!: (ok: boolean) => void;
+    const signedIn = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const { db, unmount } = setup({ signedIn });
+    await waitFor(() => expect(signedIn).toHaveBeenCalled());
     unmount();
-    await act(async () => start.stop());
-    expect(db.names()).toEqual(['fin_start']);
+    await act(async () => answer(true));
+    expect(db.calls).toEqual([]);
   });
 });
 
@@ -358,6 +368,62 @@ describe('coming back to the app', () => {
     vi.setSystemTime(new Date('2027-02-01T08:00:00-04:00'));
     await becomeVisible();
     expect(screen.getByText('2026-12-01: 200 de 0')).toBeInTheDocument();
+  });
+});
+
+describe('the connection coming back', () => {
+  it('loads after a first load that failed', async () => {
+    const db = createFakeDb(seed());
+    db.fail('fin_month_summary');
+    setup({ db });
+    await screen.findByRole('alert');
+    await backOnline();
+    await ready();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('reads again when what is on screen is old', async () => {
+    const { db } = setup();
+    await ready();
+    db.fail('fin_categories');
+    await becomeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(REFRESH_FAILED);
+    await backOnline();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does nothing when what is on screen is fine', async () => {
+    const { db } = setup();
+    await ready();
+    const before = db.calls.length;
+    await backOnline();
+    expect(db.names(before)).toEqual([]);
+  });
+
+  it('is not heard once the screens are gone', async () => {
+    const db = createFakeDb(seed());
+    db.fail('fin_month_summary');
+    const { unmount, signedIn } = setup({ db });
+    await screen.findByRole('alert');
+    unmount();
+    signedIn.mockClear();
+    await backOnline();
+    expect(signedIn).not.toHaveBeenCalled();
+  });
+});
+
+describe('leaving when nothing loads', () => {
+  it('signs out of this device from the failed screen', async () => {
+    const db = createFakeDb(seed());
+    db.fail('fin_month_summary');
+    const { user, auth } = setup({ db });
+    await screen.findByRole('alert');
+    const [retry, leave] = screen.getAllByRole('button');
+    expect(retry).toHaveTextContent('Volver a intentar');
+    expect(leave).toHaveTextContent('Salir de la sesión');
+    expect(leave).toHaveClass('secondary');
+    await user.click(leave!);
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' });
   });
 });
 
