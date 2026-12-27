@@ -366,7 +366,12 @@ begin
     raise exception 'invalid_amount';
   end if;
   insert into public.fin_balances (user_id, account_id, currency, amount, noted_at)
-  values (v_user, p_account, p_currency, p_amount, public.fin_now());
+  values (v_user, p_account, p_currency, p_amount,
+    -- Always after the earlier ones, so the last one written is the latest. greatest skips the
+    -- null of the first balance.
+    greatest(public.fin_now(), (
+      select max(b.noted_at) + interval '1 microsecond' from public.fin_balances b
+       where b.account_id = p_account and b.currency = p_currency)));
 end
 $$;
 

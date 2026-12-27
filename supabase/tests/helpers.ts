@@ -91,6 +91,12 @@ export async function insert(db: PGlite, table: string, row: Record<string, unkn
   return result.rows[0]?.id ?? '';
 }
 
+/** Pins the clock of the migration. Inside a test, until it is rolled back. */
+export async function today(db: PGlite, date: string): Promise<void> {
+  await db.exec(`create or replace function public.fin_now() returns timestamptz
+    language sql stable set search_path = '' as $$ select '${date}T12:00:00Z'::timestamptz $$`);
+}
+
 export async function publicTables(db: PGlite): Promise<string[]> {
   const result = await db.query<{ name: string }>(
     `select c.relname as name from pg_class c

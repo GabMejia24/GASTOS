@@ -1,17 +1,13 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
-import { fails, run, useDb, USER_A, USER_B } from './helpers';
+import { fails, run, today, useDb, USER_A, USER_B } from './helpers';
 
 const context = useDb(async (db) => {
   await db.query('insert into auth.users (id) values ($1), ($2)', [USER_A, USER_B]);
+  // No test depends on the real date.
+  await today(db, '2027-01-15');
 });
 const a = { user: USER_A };
-
-/** Replaces the clock of the migration until the test is rolled back. */
-async function today(db: PGlite, date: string): Promise<void> {
-  await db.exec(`create or replace function public.fin_now() returns timestamptz
-    language sql stable set search_path = '' as $$ select '${date}T12:00:00Z'::timestamptz $$`);
-}
 
 /** Calls a function as account A and returns what it gives back. */
 async function call<T = string>(db: PGlite, expression: string, params: unknown[] = []): Promise<T> {
@@ -148,6 +144,14 @@ describe('categories', () => {
     const { db } = context();
     await newCategory(db, 'Mascota');
     await fails(db, a, "select public.fin_save_category(null, ' MASCOTA ', 'casa')", [], '23505', 'unique');
+  });
+
+  it('does not restore a category whose name was reused', async () => {
+    const { db } = context();
+    const old = await newCategory(db, 'Mascota');
+    await call(db, 'fin_archive_category($1, true)', [old]);
+    await newCategory(db, 'mascota');
+    await fails(db, a, 'select public.fin_archive_category($1, false)', [old], '23505', 'unique');
   });
 
   it('will not archive the debts category', async () => {
@@ -327,6 +331,26 @@ describe('balances', () => {
       { currency: 'DOP', amount: '100.00', latest: false },
       { currency: 'DOP', amount: '-50.00', latest: true },
       { currency: 'USD', amount: '20.00', latest: true },
+    ]);
+  });
+});
+
+describe('balances written at the same instant', () => {
+  it('keep their order by noted_at', async () => {
+    const { db } = context();
+    const id = await saveAccount(db);
+    await today(db, '2027-01-10');
+    for (const amount of [100, 200, 300]) await call(db, "fin_set_balance($1, 'DOP', $2)", [id, amount]);
+    expect(
+      await all(
+        db,
+        `select amount, (extract(epoch from noted_at - public.fin_now()) * 1000000)::int as later
+           from public.fin_balances order by noted_at desc`,
+      ),
+    ).toEqual([
+      { amount: '300.00', later: 2 },
+      { amount: '200.00', later: 1 },
+      { amount: '100.00', later: 0 },
     ]);
   });
 });

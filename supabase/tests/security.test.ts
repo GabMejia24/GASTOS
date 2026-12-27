@@ -1,6 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
-import { fails, insert, publicTables, run, useDb, USER_A, USER_B } from './helpers';
+import { fails, insert, publicTables, run, today, useDb, USER_A, USER_B } from './helpers';
 
 const TABLES = [
   'fin_account_endings',
@@ -66,7 +66,11 @@ async function seedUser(db: PGlite, user: string): Promise<Owned> {
   return { category, account };
 }
 
-const context = useDb(async (db) => ({ a: await seedUser(db, USER_A), b: await seedUser(db, USER_B) }));
+const context = useDb(async (db) => {
+  // No test depends on the real date.
+  await today(db, '2027-01-15');
+  return { a: await seedUser(db, USER_A), b: await seedUser(db, USER_B) };
+});
 const a = { user: USER_A };
 const b = { user: USER_B };
 
@@ -228,12 +232,15 @@ describe('every function', () => {
   });
 
   // One test connection cannot race itself, so this looks for the lock instead.
-  it.each(Object.entries(CALLS))('%s: waits for other changes of the same account', async (_name, call) => {
+  it.each(Object.entries(CALLS))('%s: waits for other changes of the same account only', async (_name, call) => {
     const { db, data } = context();
     const locks = async () => (await db.query("select 1 from pg_locks where locktype = 'advisory'")).rows.length;
     expect(await locks()).toBe(0);
     await run(db, a, ...bind(call, data.a.category, data.a.account));
     expect(await locks()).toBe(1);
+    // B takes a lock of its own, with another key.
+    await run(db, b, ...bind(call, data.b.category, data.b.account));
+    expect(await locks()).toBe(2);
   });
 
   it('does not let account B change anything of account A', async () => {
@@ -251,16 +258,88 @@ describe('every function', () => {
     const { db } = context();
     const before = await snapshot(db, USER_A);
     await run(db, b, "select public.fin_save_category(null, 'Nueva', 'casa')");
-    // The bank and ending of A's card are free for B.
     await run(
       db,
       b,
-      "select public.fin_save_account(null, 'Otra', 'Banco Dos', 'credit', '{1111}', false, null, null, null, null, '')",
+      "select public.fin_save_account(null, 'Otra', 'Banco Dos', 'credit', '{2222}', false, null, null, null, null, '')",
     );
     await run(db, b, "select public.fin_set_rate('2027-02-01', 61)");
     expect(await snapshot(db, USER_A)).toEqual(before);
     for (const table of ['fin_categories', 'fin_accounts', 'fin_rates']) {
       expect((await run(db, b, `select 1 from public.${table}`)).rows.length, table).toBe(2);
     }
+  });
+});
+
+/** Each test gives the two accounts different data, so a missing filter by user shows. */
+describe('what one account has never counts for the other', () => {
+  const rateRows = async (db: PGlite, user: string) =>
+    (
+      await db.query(
+        'select month::text, usd_rate::float8 as rate from public.fin_rates where user_id = $1 order by month',
+        [user],
+      )
+    ).rows;
+
+  const rateFor = async (db: PGlite, user: string, month: string) =>
+    (await db.query<{ v: number | null }>('select public.fin_rate_for($1, $2)::float8 as v', [user, month])).rows[0]!.v;
+
+  const setRates = async (db: PGlite, rows: [user: string, month: string, rate: number][]) => {
+    await db.exec('delete from public.fin_rates');
+    for (const [user_id, month, usd_rate] of rows) await insert(db, 'fin_rates', { user_id, month, usd_rate });
+  };
+
+  it('lets B use the bank and ending of a card of A', async () => {
+    const { db } = context();
+    await db.query('delete from public.fin_accounts where user_id = $1', [USER_B]);
+    await run(
+      db,
+      b,
+      "select public.fin_save_account(null, 'Otra', 'Banco Uno', 'credit', '{1111}', false, null, null, null, null, '')",
+    );
+    expect((await run(db, b, 'select ending from public.fin_account_endings')).rows).toEqual([{ ending: '1111' }]);
+  });
+
+  it('gives B no rate while only A has one', async () => {
+    const { db } = context();
+    await setRates(db, [[USER_A, '2027-01-01', 70]]);
+    // The month of the row or later, and one before it.
+    expect(await rateFor(db, USER_B, '2027-03-01')).toBeNull();
+    expect(await rateFor(db, USER_B, '2026-06-01')).toBeNull();
+  });
+
+  it('gives B its own rate, both after and before its first month', async () => {
+    const { db } = context();
+    await setRates(db, [
+      [USER_A, '2026-11-01', 70],
+      [USER_A, '2027-02-01', 71],
+      [USER_B, '2027-01-01', 50],
+    ]);
+    expect(await rateFor(db, USER_B, '2027-03-01')).toBe(50);
+    expect(await rateFor(db, USER_B, '2026-12-01')).toBe(50);
+  });
+
+  it('never stores a rate of A when B changes a past month', async () => {
+    const { db } = context();
+    await today(db, '2027-03-15');
+    await setRates(db, [[USER_A, '2027-01-01', 70]]);
+    await run(db, b, "select public.fin_set_rate('2027-01-01', 50)");
+    expect(await rateRows(db, USER_B)).toEqual([{ month: '2027-01-01', rate: 50 }]);
+  });
+
+  it('starts B with its nine categories while only A has some', async () => {
+    const { db } = context();
+    await db.query('delete from public.fin_categories where user_id = $1', [USER_B]);
+    await run(db, b, 'select public.fin_start()');
+    expect((await run(db, b, 'select id from public.fin_categories')).rows).toHaveLength(9);
+  });
+
+  it('places a new category of B after the ones of B', async () => {
+    const { db } = context();
+    await insert(db, 'fin_categories', { user_id: USER_A, name: 'Hogar', icon: 'casa', position: 7 });
+    await run(db, b, "select public.fin_save_category(null, 'Nueva', 'casa')");
+    expect((await run(db, b, "select position from public.fin_categories where name = 'Nueva'")).rows).toEqual([
+      { position: 2 },
+    ]);
   });
 });
