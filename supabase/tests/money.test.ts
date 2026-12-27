@@ -258,12 +258,12 @@ describe('the month', () => {
     expect(await summary(db, '2027-02-01')).toMatchObject({ spent: 610, usd_rate: 61 });
   });
 
-  it('rounds each conversion, and the rate it shows', async () => {
+  it('rounds each conversion, and shows the rate with all its decimals', async () => {
     const { db } = context();
     await db.query('update public.fin_rates set usd_rate = 60.1255');
     await movement(db, { currency: 'USD', amount: 0.01 });
     await movement(db, { currency: 'USD', amount: 0.01 });
-    expect(await summary(db)).toMatchObject({ spent: 1.2, usd_rate: 60.13 });
+    expect(await summary(db)).toMatchObject({ spent: 1.2, usd_rate: 60.1255 });
   });
 
   it('reports dollars without a rate instead of counting them as zero', async () => {

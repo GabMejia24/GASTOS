@@ -133,7 +133,7 @@ begin
     )
     select jsonb_build_object(
              'month', p_month,
-             'usd_rate', round(public.fin_rate_for(v_user, p_month), 2),
+             'usd_rate', public.fin_rate_for(v_user, p_month),
              'budget', round(t.budget, 2),
              'spent', round(t.spent, 2),
              'left', round(t.budget - t.spent, 2),
