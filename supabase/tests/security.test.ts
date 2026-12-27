@@ -1,6 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite';
-import { describe, expect, it } from 'vitest';
-import { fails, insert, publicTables, run, today, useDb, USER_A, USER_B } from './helpers';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDb, fails, insert, publicTables, run, today, useDb, USER_A, USER_B } from './helpers';
 
 const TABLES = [
   'fin_account_endings',
@@ -8,13 +8,16 @@ const TABLES = [
   'fin_balances',
   'fin_budgets',
   'fin_categories',
+  'fin_movements',
   'fin_rates',
 ];
 
 /** The only functions a signed-in user may call, all of them security definer. */
 const CALLABLE = [
+  'fin_account_balances',
   'fin_archive_account',
   'fin_archive_category',
+  'fin_month_summary',
   'fin_save_account',
   'fin_save_category',
   'fin_set_balance',
@@ -23,8 +26,8 @@ const CALLABLE = [
   'fin_start',
 ];
 
-/** One call of each of them; $1 is a category and $2 an account. */
-const CALLS: Record<string, string> = {
+/** One call of each function that changes something; $1 is a category and $2 an account. */
+const WRITES: Record<string, string> = {
   fin_start: 'fin_start()',
   fin_save_category: "fin_save_category($1, 'X', 'casa')",
   fin_archive_category: 'fin_archive_category($1, true)',
@@ -34,6 +37,13 @@ const CALLS: Record<string, string> = {
   fin_set_budget: "fin_set_budget($1, '2027-01-01', 1)",
   fin_set_rate: "fin_set_rate('2027-01-01', 1)",
 };
+
+/** And of each one that only reads. */
+const READS: Record<string, string> = {
+  fin_account_balances: 'fin_account_balances()',
+  fin_month_summary: "fin_month_summary('2027-01-01')",
+};
+const CALLS = { ...WRITES, ...READS };
 
 /** Only the parameters the call uses, renumbered from $1. */
 function bind(call: string, category: string, account: string): [string, string[]] {
@@ -63,6 +73,15 @@ async function seedUser(db: PGlite, user: string): Promise<Owned> {
   });
   await insert(db, 'fin_budgets', { ...own, category_id: category, month: '2027-01-01', amount: 500 });
   await insert(db, 'fin_rates', { ...own, month: '2027-01-01', usd_rate: 60 });
+  await insert(db, 'fin_movements', {
+    ...own,
+    occurred_on: '2027-01-03',
+    type: 'expense',
+    amount: 10,
+    currency: 'DOP',
+    category_id: category,
+    account_id: account,
+  });
   return { category, account };
 }
 
@@ -199,22 +218,31 @@ describe('every table', () => {
 });
 
 describe('every function', () => {
+  // A database of its own: the pinned clock of the others replaces fin_now and would hide its settings.
+  let untouched: PGlite;
+  beforeAll(async () => {
+    untouched = await createDb();
+  }, 60_000);
+  afterAll(async () => {
+    await untouched.close();
+  });
+
   it('pins search_path and is closed to anon', async () => {
     expect(
       await functionNames(
-        context().db,
+        untouched,
         `(not coalesce(proconfig @> array['search_path=""'], false) or has_function_privilege('anon', oid, 'execute'))`,
       ),
     ).toEqual([]);
   });
 
   it('is security definer only for the listed ones', async () => {
-    expect(await functionNames(context().db, 'prosecdef')).toEqual(CALLABLE);
+    expect(await functionNames(untouched, 'prosecdef')).toEqual(CALLABLE);
   });
 
   it('lets authenticated call only those', async () => {
     expect(
-      await functionNames(context().db, "has_function_privilege('authenticated', oid, 'execute')"),
+      await functionNames(untouched, "has_function_privilege('authenticated', oid, 'execute')"),
     ).toEqual(CALLABLE);
   });
 
@@ -232,7 +260,7 @@ describe('every function', () => {
   });
 
   // One test connection cannot race itself, so this looks for the lock instead.
-  it.each(Object.entries(CALLS))('%s: waits for other changes of the same account only', async (_name, call) => {
+  it.each(Object.entries(WRITES))('%s: waits for other changes of the same account only', async (_name, call) => {
     const { db, data } = context();
     const locks = async () => (await db.query("select 1 from pg_locks where locktype = 'advisory'")).rows.length;
     expect(await locks()).toBe(0);
@@ -291,6 +319,7 @@ describe('what one account has never counts for the other', () => {
 
   it('lets B use the bank and ending of a card of A', async () => {
     const { db } = context();
+    await db.query('delete from public.fin_movements where user_id = $1', [USER_B]);
     await db.query('delete from public.fin_accounts where user_id = $1', [USER_B]);
     await run(
       db,
@@ -329,6 +358,7 @@ describe('what one account has never counts for the other', () => {
 
   it('starts B with its nine categories while only A has some', async () => {
     const { db } = context();
+    await db.query('delete from public.fin_movements where user_id = $1', [USER_B]);
     await db.query('delete from public.fin_categories where user_id = $1', [USER_B]);
     await run(db, b, 'select public.fin_start()');
     expect((await run(db, b, 'select id from public.fin_categories')).rows).toHaveLength(9);
