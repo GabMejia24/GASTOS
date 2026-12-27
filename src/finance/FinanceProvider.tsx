@@ -1,4 +1,14 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useLeave } from '@/auth/useLeave';
 import { createFinanceApi, type DataClient, type FinanceApi } from '@/finance/api';
 import {
@@ -6,11 +16,13 @@ import {
   LOAD_FAILED,
   MONTH_FAILED,
   NEEDS_CONNECTION,
+  ranOutOfTime,
   REFRESH_FAILED,
   SAVED_NOT_REFRESHED,
 } from '@/finance/messages';
-import { currentMonth } from '@/finance/months';
+import { currentDay, currentMonth, msToNextDay } from '@/finance/months';
 import type { Account, Balance, Category, MonthSummary, Result } from '@/finance/types';
+import { dropSheets } from '@/ui/motion';
 
 type Data = {
   month: string;
@@ -19,6 +31,8 @@ type Data = {
   accounts: Account[];
   balances: Balance[];
   firstRateMonth: string | null;
+  /** The first month with a rate after `month`, the one on screen. */
+  nextRateMonth: string | null;
 };
 
 type State =
@@ -66,6 +80,8 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   const alive = useRef(true);
   const [api] = useState(() => createFinanceApi(client, () => alive.current));
   const [state, setState] = useState<State>({ status: 'loading' });
+  /** Today, held so that what depends on the date is shown again when it changes. */
+  const [day, setDay] = useState(() => currentDay());
   /** The month the newest read asks for. */
   const wanted = useRef<Wanted>({ month: currentMonth(), following: true });
   /** The one on screen. */
@@ -78,6 +94,9 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   const behind = useRef(false);
   behind.current = state.status === 'failed' || (state.status === 'ready' && state.notice !== '');
   const leave = useLeave();
+
+  // Signing out or changing account takes this down, and with it whatever its sheets showed.
+  useLayoutEffect(() => dropSheets, []);
 
   /**
    * Reads everything for the wanted month, so the month and its numbers change together.
@@ -94,14 +113,15 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
         // Without a usable session the request would go out as nobody. Offline, asking for the
         // session can take as long as the client keeps trying to refresh it.
         if (!navigator.onLine || !(await signedIn())) throw { code: '', message: 'Failed to fetch' };
-        const [summary, categories, accounts, balances, firstRateMonth] = await Promise.all([
+        const [summary, categories, accounts, balances, firstRateMonth, nextRateMonth] = await Promise.all([
           api.summary(asked.month),
           api.categories(),
           api.accounts(),
           api.balances(),
           api.firstRateMonth(),
+          api.nextRateMonth(asked.month),
         ]);
-        return { month: asked.month, summary, categories, accounts, balances, firstRateMonth };
+        return { month: asked.month, summary, categories, accounts, balances, firstRateMonth, nextRateMonth };
       }
 
       const outcome: Promise<{ error?: unknown }> = fetchAll().then(
@@ -154,7 +174,10 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
       } catch (error) {
         const message = errorMessage(error);
         // The screen may be what is wrong, or the change may have arrived after all.
-        await read();
+        const reread = read();
+        // After a time limit the outcome is already known to be unknown: a second wait, maybe
+        // as long, would only keep the form locked. The read goes on and reports by itself.
+        if (!ranOutOfTime(error)) await reread;
         return { ok: false, message };
       }
       unread.current = true;
@@ -167,20 +190,58 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   useEffect(() => {
     alive.current = true;
     void read();
-    const refresh = () => {
-      if (document.visibilityState === 'visible') void reload();
-    };
     const reconnected = () => {
       if (behind.current) void reload();
     };
-    document.addEventListener('visibilitychange', refresh);
     window.addEventListener('online', reconnected);
     return () => {
       alive.current = false;
-      document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('online', reconnected);
     };
   }, [read, reload]);
+
+  // While the app stays in sight, nothing else tells that the day changed.
+  useEffect(() => {
+    let seen = currentDay();
+    let timer: number | undefined;
+    const arm = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        check();
+        arm();
+      }, msToNextDay());
+    };
+    function check() {
+      const now = currentDay();
+      // Hidden, it waits until it is seen again, which reads anyway.
+      if (now === seen || document.visibilityState !== 'visible') return;
+      seen = now;
+      setDay(now);
+      void reload();
+    }
+    // A device that slept may fire the timer late: the first sign of use looks at the date too.
+    const woke = () => {
+      const before = seen;
+      check();
+      if (seen !== before) arm();
+    };
+    const shownAgain = () => {
+      if (document.visibilityState !== 'visible') return;
+      seen = currentDay();
+      setDay(seen);
+      arm();
+      void reload();
+    };
+    arm();
+    const signs = ['focus', 'pointerdown', 'keydown'];
+    signs.forEach((sign) => window.addEventListener(sign, woke, true));
+    document.addEventListener('visibilitychange', shownAgain);
+    return () => {
+      window.clearTimeout(timer);
+      signs.forEach((sign) => window.removeEventListener(sign, woke, true));
+      document.removeEventListener('visibilitychange', shownAgain);
+    };
+  }, [reload]);
 
   const value = useMemo(
     () =>
@@ -195,7 +256,8 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
             run,
           }
         : null,
-    [state, setMonth, reload, run],
+    // `day` is not handed out: it is here so that the screens count the days again.
+    [state, day, setMonth, reload, run],
   );
 
   if (value) return <FinanceContext value={value}>{children}</FinanceContext>;

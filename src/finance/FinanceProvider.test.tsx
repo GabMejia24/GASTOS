@@ -20,7 +20,7 @@ const LOAD_FAILED = 'No se pudieron cargar tus datos.';
 const SAVED_NOT_REFRESHED = 'Guardado, pero no se pudieron actualizar los números.';
 const REFRESH_FAILED = 'No se pudieron actualizar tus datos.';
 const MONTH_FAILED = 'No se pudo cargar ese mes. Inténtalo de nuevo.';
-const READS = ['fin_month_summary', 'fin_categories', 'fin_accounts', 'fin_account_endings', 'fin_account_balances', 'fin_rates'];
+const READS = ['fin_month_summary', 'fin_categories', 'fin_accounts', 'fin_account_endings', 'fin_account_balances', 'fin_rates', 'fin_rates'];
 
 const seed = () => ({
   categories: [{ id: 'food', name: 'Comida', icon: 'cubiertos' }],
@@ -111,6 +111,13 @@ describe('loading', () => {
       expect.objectContaining({ id: 'wallet', kind: 'cash', endings: [], hasUsdLine: false, limitDop: null, archived: false }),
     ]);
     expect(finance.categories).toEqual([{ id: 'food', name: 'Comida', icon: 'cubiertos', role: null, archived: false }]);
+  });
+
+  it('knows the first month with a rate, and the first one after the month on screen', async () => {
+    setup({ db: createFakeDb({ ...seed(), rates: { '2026-10-01': 58, '2027-01-01': 60, '2027-04-01': 61, '2027-06-01': 62 } }) });
+    await ready();
+    expect(finance.firstRateMonth).toBe('2026-10-01');
+    expect(finance.nextRateMonth).toBe('2027-04-01');
   });
 
   it('writes nothing for an account without categories, which ends ready and empty', async () => {
@@ -404,6 +411,76 @@ describe('coming back to the app', () => {
   });
 });
 
+describe('the day changing while the app stays in sight', () => {
+  const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  /** A second before February in Santo Domingo, with timers that can be moved on. */
+  async function lastSecond(options?: Parameters<typeof setup>[0]) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2027-01-31T23:59:00-04:00'));
+    const view = setup(options);
+    await ready();
+    return { ...view, before: view.db.calls.length };
+  }
+
+  it('reads again at midnight and moves to the new month, and keeps doing so', async () => {
+    const { db, before } = await lastSecond();
+    await tick(30_000);
+    expect(db.names(before)).toEqual([]);
+    await tick(31_000);
+    expect(db.names(before)).toEqual(READS);
+    expect(screen.getByText('2027-02-01: 0 de 0')).toBeInTheDocument();
+    await tick(86_400_000);
+    expect(db.names(before)).toEqual([...READS, ...READS]);
+  });
+
+  it('works when React mounts the effects twice', async () => {
+    const { db, before } = await lastSecond({ strict: true });
+    await tick(61_000);
+    expect(db.names(before)).toEqual(READS);
+  });
+
+  it('stays on a month that was chosen', async () => {
+    await lastSecond();
+    await act(() => finance.setMonth('2026-12-01'));
+    await tick(61_000);
+    expect(screen.getByText('2026-12-01: 200 de 0')).toBeInTheDocument();
+  });
+
+  it('leaves a hidden app for when it is seen again', async () => {
+    const { db, before } = await lastSecond();
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await tick(61_000);
+    expect(db.names(before)).toEqual([]);
+    hidden.mockRestore();
+    await becomeVisible();
+    expect(db.names(before)).toEqual(READS);
+  });
+
+  // A device that slept: the clock moved on and the timer has not fired.
+  it.each([
+    ['the window gets the focus', () => window.dispatchEvent(new Event('focus'))],
+    ['the screen is touched', () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))],
+    ['a key is pressed', () => document.body.dispatchEvent(new Event('keydown', { bubbles: true }))],
+  ])('notices a day that passed during sleep when %s', async (_, wake) => {
+    const { db, before } = await lastSecond();
+    await act(async () => void wake());
+    expect(db.names(before)).toEqual([]);
+    vi.setSystemTime(new Date('2027-02-03T09:00:00-04:00'));
+    await act(async () => void wake());
+    expect(db.names(before)).toEqual(READS);
+    await act(async () => void wake());
+    expect(db.names(before)).toEqual(READS);
+  });
+
+  it('has no timer left once the screens are gone', async () => {
+    const { unmount, signedIn } = await lastSecond();
+    unmount();
+    signedIn.mockClear();
+    await tick(61_000);
+    expect(signedIn).not.toHaveBeenCalled();
+  });
+});
+
 describe('the connection coming back', () => {
   it('loads after a first load that failed', async () => {
     const db = createFakeDb(seed());
@@ -463,6 +540,7 @@ describe('leaving when nothing loads', () => {
 describe('messages', () => {
   it.each([
     ['not_found', 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.'],
+    ['category_archived', 'Esta categoría está archivada. Recupérala para ponerle presupuesto.'],
     ['ending_taken', 'Otra cuenta de ese banco ya usa esa terminación.'],
     ['category_required', 'Esta categoría no se puede archivar: ahí van los préstamos.'],
     ['kind_fixed', 'El tipo de cuenta no se puede cambiar. Archívala y crea otra.'],

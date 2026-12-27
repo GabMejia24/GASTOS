@@ -5,6 +5,19 @@ export const motionAllowed = () =>
 /** A sheet closed or replaced in this same update, while React still applies it. */
 let closed: HTMLDialogElement | null = null;
 
+/** While a whole part of the app is being taken down, no sheet leaves a copy behind. */
+let dropping = false;
+
+/**
+ * For the cleanup of a layout effect around the sheets, which React runs before theirs: what
+ * they showed must not stay on screen, not even as a copy.
+ */
+export function dropSheets() {
+  dropping = true;
+  queueMicrotask(() => (dropping = false));
+  document.querySelectorAll('.sheet-ghost').forEach((ghost) => ghost.remove());
+}
+
 /** A copy that only looks like the sheet: nothing in it can be touched, focused or read. */
 function copyOf(dialog: HTMLDialogElement) {
   const box = dialog.getBoundingClientRect();
@@ -46,7 +59,7 @@ export function leaveSheet(dialog: HTMLDialogElement) {
 
   return () => {
     closed = dialog;
-    const copy = motionAllowed() && dialog.open ? copyOf(dialog) : null;
+    const copy = !dropping && motionAllowed() && dialog.open ? copyOf(dialog) : null;
     queueMicrotask(() => {
       closed = null;
       if (!copy || document.querySelector('dialog.sheet')) return;

@@ -400,6 +400,10 @@ begin
   if p_amount = 'NaN' then
     raise exception 'invalid_amount';
   end if;
+  -- While archived it takes no budget from the month it was archived in.
+  if p_amount > 0 and p_month >= public.fin_month(v_archived) then
+    raise exception 'category_archived';
+  end if;
 
   delete from public.fin_budgets b where b.category_id = p_category and b.month >= p_month;
   insert into public.fin_budgets (user_id, category_id, month, amount)

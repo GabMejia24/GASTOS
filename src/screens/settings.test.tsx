@@ -5,6 +5,7 @@ import { App } from '@/App';
 import { createFakeAuth, session } from '@/test/fakeAuth';
 import { createFakeDb, type Seed } from '@/test/fakeDb';
 
+const MONTH_CHANGED = 'Cambió el mes. Revisa lo que cambia ahora y pulsa Guardar otra vez.';
 const config = { ok: true, url: 'https://example.supabase.co', key: 'test-key' } as const;
 
 const CATEGORIES = [
@@ -252,9 +253,30 @@ describe('the dollar rate', () => {
     vi.setSystemTime(new Date('2027-02-01T08:00:00-04:00'));
     await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Febrero de 2027' })).toBeInTheDocument());
+    // The month is past now, and what a change reaches is another: nothing is sent until it is read.
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent(MONTH_CHANGED);
+    expect(screen.getByText('Solo cambia este mes.')).toBeInTheDocument();
+    expect(sent(db, 'fin_set_rate')).toHaveLength(0);
     await user.click(button('Guardar'));
     await closed();
     expect(sent(db, 'fin_set_rate')[0]!.args).toMatchObject({ p_month: '2027-01-01' });
+  });
+
+  it('asks again when the month changed although nothing was read since', async () => {
+    const { db, user } = await setup();
+    await openRate(user);
+    vi.setSystemTime(new Date('2027-02-01T00:00:01-04:00'));
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent(MONTH_CHANGED);
+    expect(screen.getByText('Solo cambia este mes.')).toBeInTheDocument();
+    expect(sent(db, 'fin_set_rate')).toHaveLength(0);
+  });
+
+  it('says up to where it reaches when a later month has its own rate', async () => {
+    const { user } = await setup({ rates: { '2026-10-01': 58, '2027-06-01': 61 } });
+    await openRate(user);
+    expect(screen.getByText('Vale hasta antes de junio de 2027, que conserva su propia tasa.')).toBeInTheDocument();
   });
 
   it('says what it reaches by the rates there are now', async () => {

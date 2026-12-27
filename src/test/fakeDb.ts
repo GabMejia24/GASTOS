@@ -84,6 +84,7 @@ export function createFakeDb(seed: Seed = {}) {
     let columns: string[] = [];
     let sort = '';
     let most = Infinity;
+    let above: [string, string] | null = null;
     const query = {
       select(list: string) {
         columns = list.split(',').map((c) => c.trim());
@@ -93,13 +94,18 @@ export function createFakeDb(seed: Seed = {}) {
         sort = column;
         return query;
       },
+      gt(column: string, value: string) {
+        above = [column, value];
+        return query;
+      },
       limit(count: number) {
         most = count;
         return query;
       },
       ...lazy(() =>
         answer(table, undefined, () =>
-          [...tables[table]!]
+          tables[table]!
+            .filter((row) => !above || (row[above[0]] as string) > above[1])
             .sort((a, b) => (a[sort]! < b[sort]! ? -1 : a[sort]! > b[sort]! ? 1 : 0))
             .slice(0, most)
             .map((row) => Object.fromEntries(columns.map((c) => [c, row[c] ?? null]))),

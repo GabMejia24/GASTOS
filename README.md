@@ -59,6 +59,16 @@ npm run dev
 
 El flujo `.github/workflows/deploy.yml` comprueba, compila y publica con cada cambio en `main`, o a mano desde la pestaña Actions. La ruta base sale del nombre del repositorio (`BASE_PATH`); en local es `/`.
 
-1. En el repositorio, Settings > Pages > Source: **GitHub Actions**.
-2. Las variables `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` del flujo son públicas. Nunca uses la clave secreta ni `service_role`.
-3. En Supabase, Authentication > URL Configuration, añade la dirección publicada a Redirect URLs. El proyecto de Supabase se comparte con otra app: no cambies su Site URL.
+1. Aplica en Supabase las migraciones pendientes de `supabase/migrations` **antes** de publicar código que las necesite, en orden y cada una en su propia transacción, que empiece así:
+
+   ```sql
+   begin;
+   set local lock_timeout = '5s';
+   -- contenido del archivo de la migración
+   commit;
+   ```
+
+   Las claves foráneas hacia `auth.users` bloquean un momento los inicios de sesión, también los de la otra app que comparte el proyecto. Si no consigue el bloqueo en 5 segundos, la migración falla sin cambiar nada: vuelve a intentarlo más tarde.
+2. En el repositorio, Settings > Pages > Source: **GitHub Actions**.
+3. Las variables `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` del flujo son públicas. Nunca uses la clave secreta ni `service_role`.
+4. En Supabase, Authentication > URL Configuration, añade la dirección publicada a Redirect URLs. El proyecto de Supabase se comparte con otra app: no cambies su Site URL.

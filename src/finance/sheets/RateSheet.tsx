@@ -3,8 +3,11 @@ import { useFinance } from '@/finance/FinanceProvider';
 import { AmountField, ErrorText, SaveButton } from '@/finance/fields';
 import { parseRate, rateText } from '@/finance/money';
 import { currentMonth, monthName } from '@/finance/months';
+import { rateReach } from '@/finance/rateReach';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
+
+const MONTH_CHANGED = 'Cambió el mes. Revisa lo que cambia ahora y pulsa Guardar otra vez.';
 
 type Props = {
   /** The month on screen when the sheet was opened: that is the one saved. */
@@ -13,7 +16,9 @@ type Props = {
 };
 
 export function RateSheet({ month, onClose }: Props) {
-  const { summary, firstRateMonth } = useFinance();
+  const { summary, firstRateMonth, nextRateMonth } = useFinance();
+  /** The calendar month the user has read the sentence in: what a change reaches depends on it. */
+  const [readIn, setReadIn] = useState(() => currentMonth());
   // The text starts with the rate of this month, which is the one on screen when the sheet opens.
   const [rate, setRate] = useState(() => (summary.usdRate === null ? '' : rateText(summary.usdRate)));
   const [problem, setProblem] = useState('');
@@ -27,6 +32,12 @@ export function RateSheet({ month, onClose }: Props) {
     if (read.rate === undefined) {
       setError('');
       field.current!.focus();
+      return;
+    }
+    const now = currentMonth();
+    if (now !== readIn) {
+      setReadIn(now);
+      setError(MONTH_CHANGED);
       return;
     }
     void save((api) => api.setRate(month, read.rate), onClose);
@@ -43,21 +54,10 @@ export function RateSheet({ month, onClose }: Props) {
           problem={problem}
           ref={field}
         />
-        <p className="muted">{reach(month, firstRateMonth)}</p>
+        <p className="muted">{rateReach(month, firstRateMonth, nextRateMonth)}</p>
         <ErrorText>{error}</ErrorText>
         <SaveButton busy={busy}>Guardar</SaveButton>
       </form>
     </Sheet>
   );
-}
-
-/**
- * Which months a change reaches, as fin_set_rate and fin_rate_for do it: a past month is
- * pinned apart from the ones after it, and the months before the first rate use that one.
- */
-function reach(month: string, first: string | null): string {
-  if (first === null) return 'Es la primera tasa: vale para todos los meses.';
-  const past = month < currentMonth();
-  if (first < month) return past ? 'Solo cambia este mes.' : 'Los meses siguientes empiezan con esta tasa.';
-  return past ? 'Cambia este mes y los anteriores. Los siguientes no cambian.' : 'Vale para todos los meses.';
 }

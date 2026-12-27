@@ -185,7 +185,7 @@ const list = (value: string) => value.split(',').map((part) => part.trim().repla
 
 const RESERVED = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'columns']);
 
-/** eq and is, which is all the app uses. Values go as parameters. */
+/** eq, gt and is, which is all the app uses. Values go as parameters. */
 function where(table: ReturnType<typeof tableOf>, query: URLSearchParams, params: unknown[]): string {
   const conditions: string[] = [];
   for (const [name, filter] of query) {
@@ -193,9 +193,10 @@ function where(table: ReturnType<typeof tableOf>, query: URLSearchParams, params
     const dot = filter.indexOf('.');
     const operator = filter.slice(0, dot);
     const value = filter.slice(dot + 1);
-    if (operator === 'eq') {
+    const compare = { eq: '=', gt: '>' }[operator];
+    if (compare) {
       params.push(value);
-      conditions.push(`t.${column(table, name)} = $${params.length}`);
+      conditions.push(`t.${column(table, name)} ${compare} $${params.length}`);
     } else if (operator === 'is' && ['null', 'true', 'false'].includes(value)) {
       conditions.push(`t.${column(table, name)} is ${value}`);
     } else {

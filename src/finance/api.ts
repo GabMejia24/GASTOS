@@ -22,6 +22,8 @@ export interface FinanceApi {
   summary(month: string): Promise<MonthSummary>;
   /** The earliest month with a rate written, or null without any. */
   firstRateMonth(): Promise<string | null>;
+  /** The earliest month after `month` with a rate written, or null without any. */
+  nextRateMonth(month: string): Promise<string | null>;
   saveCategory(c: { id: string | null; name: string; icon: string }): Promise<void>;
   archiveCategory(id: string, archived: boolean): Promise<void>;
   saveAccount(a: AccountInput): Promise<void>;
@@ -74,6 +76,11 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
     await send(client.rpc(name, args));
   };
 
+  const rateMonths = () => client.from('fin_rates').select('month');
+  /** The earliest of these months. Filtered first: the types allow no filter after an order. */
+  const earliest = async (query: ReturnType<typeof rateMonths>) =>
+    (await rows<{ month: string }>(query.order('month').limit(1)))[0]?.month ?? null;
+
   return {
     start: () => call('fin_start'),
 
@@ -123,10 +130,8 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
       return { ...rest, usdRate: usd_rate, missingRate: missing_rate };
     },
 
-    async firstRateMonth() {
-      const found = await rows<{ month: string }>(client.from('fin_rates').select('month').order('month').limit(1));
-      return found[0]?.month ?? null;
-    },
+    firstRateMonth: () => earliest(rateMonths()),
+    nextRateMonth: (month) => earliest(rateMonths().gt('month', month)),
 
     saveCategory: ({ id, name, icon }) => call('fin_save_category', { p_id: id, p_name: name, p_icon: icon }),
     archiveCategory: (id, archived) => call('fin_archive_category', { p_id: id, p_archived: archived }),

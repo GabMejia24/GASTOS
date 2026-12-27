@@ -437,3 +437,51 @@ describe('published under a subpath', () => {
     );
   });
 });
+
+describe('sheets when the account goes', () => {
+  const copies = () => document.querySelectorAll('.sheet-ghost');
+
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/ajustes');
+    // jsdom has no animations; this is how the app tells that a browser does.
+    Element.prototype.animate = () => ({}) as Animation;
+  });
+  afterEach(() => {
+    delete (Element.prototype as { animate?: unknown }).animate;
+    copies().forEach((copy) => copy.remove());
+  });
+
+  async function openSheet() {
+    const fake = setup({ signedIn: true });
+    await fake.user.click(await screen.findByRole('button', { name: 'Escribir la tasa' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    return fake;
+  }
+
+  it.each([
+    ['another tab signs out', 'SIGNED_OUT', null],
+    ['another account takes over', 'SIGNED_IN', sessionFor('user-b')],
+  ] as const)('leaves no copy of an open one when %s', async (_, event, next) => {
+    const { emit } = await openSheet();
+    await act(async () => emit(event, next));
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(copies()).toHaveLength(0);
+  });
+
+  it('removes at once the copy that was still leaving', async () => {
+    const { emit, user } = await openSheet();
+    await user.click(screen.getByRole('button', { name: 'Cerrar' }));
+    await waitFor(() => expect(copies()).toHaveLength(1));
+    await act(async () => emit('SIGNED_OUT', null));
+    expect(copies()).toHaveLength(0);
+  });
+
+  it('still animates a sheet closed by hand, also after another account came in', async () => {
+    const { emit, user } = await openSheet();
+    await act(async () => emit('SIGNED_IN', sessionFor('user-b')));
+    await user.click(await screen.findByRole('button', { name: 'Escribir la tasa' }));
+    await user.click(screen.getByRole('button', { name: 'Cerrar' }));
+    await waitFor(() => expect(copies()).toHaveLength(1));
+  });
+});

@@ -1,5 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
+import { addMonths } from '../../src/finance/months.ts';
+import { rateReach } from '../../src/finance/rateReach.ts';
 import { fails, run, today, useDb, USER_A, USER_B } from './helpers';
 
 const context = useDb(async (db) => {
@@ -189,6 +191,26 @@ describe('categories', () => {
     await call(db, 'fin_archive_category($1, true)', [id]);
     await setBudget(db, id, '2026-11-01', 600);
     expect(await budgets(db, id, '2026-11-01', '2026-12-01', '2027-01-01', '2027-02-01')).toEqual([600, 600, 0, 0]);
+  });
+
+  it('takes no budget above zero from the month an archived category was archived in', async () => {
+    const { db } = context();
+    const id = await newCategory(db);
+    await setBudget(db, id, '2026-11-01', 500);
+    await today(db, '2027-01-15');
+    await call(db, 'fin_archive_category($1, true)', [id]);
+    for (const month of ['2027-01-01', '2027-02-01']) {
+      await fails(db, a, 'select public.fin_set_budget($1, $2, 0.01)', [id, month], 'P0001', 'category_archived');
+    }
+    expect(await budgets(db, id, '2026-12-01', '2027-01-01', '2027-02-01')).toEqual([500, 0, 0]);
+    // Zero, and the months before, stay as they were.
+    await setBudget(db, id, '2027-02-01', 0);
+    await setBudget(db, id, '2026-12-01', 700);
+    expect(await budgets(db, id, '2026-11-01', '2026-12-01', '2027-01-01', '2027-02-01')).toEqual([500, 700, 0, 0]);
+    // Recovered, it takes one again.
+    await call(db, 'fin_archive_category($1, false)', [id]);
+    await setBudget(db, id, '2027-01-01', 900);
+    expect(await budgets(db, id, '2027-01-01')).toEqual([900]);
   });
 
   it('carries a budget forward and leaves the past alone', async () => {
@@ -385,6 +407,51 @@ describe('the dollar rate', () => {
     await today(db, '2027-03-15');
     await setRate(db, '2027-03-01', 60);
     expect(await rates(db, '2026-01-01', '2027-03-01', '2027-05-01')).toEqual([60, 60, 60]);
+  });
+});
+
+describe('what the rate sheet says a change reaches', () => {
+  const MONTHS = Array.from({ length: 36 }, (_, i) => addMonths('2026-01-01', i));
+  const FIRST_RATE = 'Es la primera tasa: vale para todos los meses.';
+  const ONLY = 'Solo cambia este mes.';
+  const FOLLOWING = 'Los meses siguientes empiezan con esta tasa.';
+  const ALL = 'Vale para todos los meses.';
+  const BACK = 'Cambia este mes y los anteriores. Los siguientes no cambian.';
+  const until = (month: string) => `Vale hasta antes de ${month}, que conserva su propia tasa.`;
+  const onlyThis = (next: string) => `Solo cambia este mes: ${next} ya tiene su propia tasa.`;
+  const around = (month: string) =>
+    `Vale para este mes, los anteriores y los siguientes hasta antes de ${month}, que conserva su propia tasa.`;
+  const [START, END] = [MONTHS[0]!, MONTHS.at(-1)!];
+
+  // Today is March 2027. Each case: stored months, the month changed, the first and last months that change.
+  it.each<[string, string[], string, string, string, string]>([
+    ['no rate, current month', [], '2027-03-01', FIRST_RATE, START, END],
+    ['no rate, past month', [], '2027-01-01', FIRST_RATE, START, END],
+    ['first before', ['2027-01-01'], '2027-03-01', FOLLOWING, '2027-03-01', END],
+    ['first before, later stored', ['2027-01-01', '2027-06-01'], '2027-03-01', until('junio de 2027'), '2027-03-01', '2027-05-01'],
+    ['first before, next month stored', ['2027-01-01', '2027-04-01'], '2027-03-01', onlyThis('abril de 2027'), '2027-03-01', '2027-03-01'],
+    ['first equal', ['2027-03-01'], '2027-03-01', ALL, START, END],
+    ['first equal, later stored', ['2027-03-01', '2027-06-01'], '2027-03-01', around('junio de 2027'), START, '2027-05-01'],
+    ['first equal, next month stored', ['2027-03-01', '2027-04-01'], '2027-03-01', BACK, START, '2027-03-01'],
+    ['first after', ['2027-06-01'], '2027-03-01', around('junio de 2027'), START, '2027-05-01'],
+    ['first is next month', ['2027-04-01'], '2027-03-01', BACK, START, '2027-03-01'],
+    ['past month', ['2027-01-01'], '2027-02-01', ONLY, '2027-02-01', '2027-02-01'],
+    ['past month, later stored', ['2027-01-01', '2027-06-01'], '2027-02-01', ONLY, '2027-02-01', '2027-02-01'],
+    ['past month, first equal', ['2027-01-01'], '2027-01-01', BACK, START, '2027-01-01'],
+    ['past month, first after', ['2027-03-01'], '2027-01-01', BACK, START, '2027-01-01'],
+  ])('%s', async (_, stored, month, sentence, from, to) => {
+    const { db } = context();
+    await today(db, '2027-03-15');
+    for (const [i, at] of stored.entries()) {
+      await db.query('insert into public.fin_rates (user_id, month, usd_rate) values ($1, $2, $3)', [USER_A, at, 50 + i]);
+    }
+    const before = await rates(db, ...MONTHS);
+    const next = stored.find((at) => at > month) ?? null;
+    expect(rateReach(month, stored[0] ?? null, next, '2027-03-01')).toBe(sentence);
+    await setRate(db, month, 99);
+    const after = await rates(db, ...MONTHS);
+    const changed = MONTHS.filter((_, i) => before[i] !== after[i]);
+    expect(changed).toEqual(MONTHS.filter((m) => m >= from && m <= to));
   });
 });
 

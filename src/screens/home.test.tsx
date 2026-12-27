@@ -74,6 +74,16 @@ describe('the month', () => {
     expect(screen.getByText('de RD$ 1,000.00 · 12 días')).toBeInTheDocument();
   });
 
+  it('counts one day less after midnight, even if nothing can be read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2027-01-20T23:59:00-04:00'));
+    await setup();
+    expect(screen.getByText('de RD$ 1,000.00 · 12 días')).toBeInTheDocument();
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+    expect(screen.getByText('de RD$ 1,000.00 · 11 días')).toBeInTheDocument();
+  });
+
   it('says one day on the last one', async () => {
     vi.setSystemTime(new Date('2027-01-31T23:00:00-04:00'));
     await setup();

@@ -10,6 +10,7 @@ const REFUSED = 'No se pudo guardar. Inténtalo de nuevo en un momento.';
 
 const MESSAGES: Record<string, string> = {
   not_found: 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.',
+  category_archived: 'Esta categoría está archivada. Recupérala para ponerle presupuesto.',
   ending_taken: 'Otra cuenta de ese banco ya usa esa terminación.',
   category_required: 'Esta categoría no se puede archivar: ahí van los préstamos.',
   kind_fixed: 'El tipo de cuenta no se puede cambiar. Archívala y crea otra.',
@@ -18,6 +19,10 @@ const MESSAGES: Record<string, string> = {
 
 /** Five characters: the database itself answered, so nothing was saved. */
 const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/** Whether a request was given up on after its time limit: the user has waited enough. */
+export const ranOutOfTime = (error: unknown) =>
+  ((error ?? {}) as Partial<ApiError>).message?.startsWith('AbortError') ?? false;
 
 /** Why a change that was sent did not end well. */
 export function errorMessage(error: unknown): string {

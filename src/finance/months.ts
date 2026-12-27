@@ -19,6 +19,27 @@ function partsOf(now: Date) {
   return { month: `${parts.year}-${parts.month}-01`, day: Number(parts.day) };
 }
 
+const clock = new Intl.DateTimeFormat('en-US', {
+  timeZone: TIME_ZONE,
+  hourCycle: 'h23',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+});
+
+/** 'YYYY-MM-DD'. */
+export function currentDay(now = new Date()): string {
+  const { month, day } = partsOf(now);
+  return `${month.slice(0, 8)}${String(day).padStart(2, '0')}`;
+}
+
+/** Santo Domingo has no daylight saving time, so every day lasts 24 hours. */
+export function msToNextDay(now = new Date()): number {
+  const parts = Object.fromEntries(clock.formatToParts(now).map((part) => [part.type, Number(part.value)]));
+  const passed = (parts.hour! * 3600 + parts.minute! * 60 + parts.second!) * 1000 + now.getMilliseconds();
+  return 86_400_000 - passed;
+}
+
 const split = (month: string) => ({ year: Number(month.slice(0, 4)), index: Number(month.slice(5, 7)) - 1 });
 
 export const currentMonth = (now = new Date()): string => partsOf(now).month;
