@@ -8,6 +8,7 @@ const TABLES = [
   'fin_balances',
   'fin_budgets',
   'fin_categories',
+  'fin_emails',
   'fin_ingest_keys',
   'fin_movements',
   'fin_rates',
@@ -16,8 +17,8 @@ const TABLES = [
   'fin_settings',
 ];
 
-/** The client reads these two only through fin_mail_status. */
-const HIDDEN = ['fin_ingest_keys', 'fin_readings'];
+/** The client never reads these: the last two only through fin_mail_status. */
+const HIDDEN = ['fin_emails', 'fin_ingest_keys', 'fin_readings'];
 const READABLE = TABLES.filter((table) => !HIDDEN.includes(table));
 
 /** The only functions a signed-in user may call, all of them security definer. */
@@ -32,6 +33,7 @@ const CALLABLE = [
   'fin_month_comparison',
   'fin_month_summary',
   'fin_month_top',
+  'fin_movement_reviews',
   'fin_revoke_ingest_key',
   'fin_save_account',
   'fin_save_category',
@@ -39,11 +41,12 @@ const CALLABLE = [
   'fin_save_settings',
   'fin_set_balance',
   'fin_set_budget',
+  'fin_set_movement_category',
   'fin_set_rate',
   'fin_start',
 ];
 
-/** One call of each function that changes something; $1 is a category, $2 an account and $3 a rule. */
+/** One call of each function that changes something; $1 is a category, $2 an account, $3 a rule and $4 a movement. */
 const WRITES: Record<string, string> = {
   fin_start: 'fin_start()',
   fin_save_category: "fin_save_category($1, 'X', 'casa')",
@@ -58,6 +61,7 @@ const WRITES: Record<string, string> = {
   fin_save_settings: "fin_save_settings(1, 1, 'X', false)",
   fin_create_ingest_key: 'fin_create_ingest_key()',
   fin_revoke_ingest_key: 'fin_revoke_ingest_key()',
+  fin_set_movement_category: 'fin_set_movement_category($4, null, false)',
 };
 
 /** And of each one that only reads. */
@@ -68,12 +72,13 @@ const READS: Record<string, string> = {
   fin_month_comparison: "fin_month_comparison('2027-01-01')",
   fin_month_summary: "fin_month_summary('2027-01-01')",
   fin_month_top: "fin_month_top('2027-01-01', 5)",
+  fin_movement_reviews: "fin_movement_reviews('2027-01-01', $1)",
 };
 const CALLS = { ...WRITES, ...READS };
 
 /** Only the parameters the call uses, renumbered from $1. */
 function bind(call: string, owned: Owned): [string, string[]] {
-  for (const [i, id] of [owned.category, owned.account, owned.rule].entries()) {
+  for (const [i, id] of [owned.category, owned.account, owned.rule, owned.movement].entries()) {
     if (call.includes(`$${i + 1}`)) return [`select public.${call.replace(`$${i + 1}`, '$1')}`, [id]];
   }
   return [`select public.${call}`, []];
@@ -83,6 +88,7 @@ interface Owned {
   category: string;
   account: string;
   rule: string;
+  movement: string;
 }
 
 /** A row in every table. */
@@ -101,7 +107,7 @@ async function seedUser(db: PGlite, user: string): Promise<Owned> {
   });
   await insert(db, 'fin_budgets', { ...own, category_id: category, month: '2027-01-01', amount: 500 });
   await insert(db, 'fin_rates', { ...own, month: '2027-01-01', usd_rate: 60 });
-  await insert(db, 'fin_movements', {
+  const movement = await insert(db, 'fin_movements', {
     ...own,
     occurred_on: '2027-01-03',
     type: 'expense',
@@ -114,7 +120,16 @@ async function seedUser(db: PGlite, user: string): Promise<Owned> {
   await insert(db, 'fin_settings', own);
   await insert(db, 'fin_ingest_keys', { ...own, key_hash: user.slice(-1).repeat(64) });
   await insert(db, 'fin_readings', { ...own, last_read_at: '2027-01-15T11:00:00Z' });
-  return { category, account, rule };
+  await insert(db, 'fin_emails', {
+    ...own,
+    email_id: 'correo',
+    position: 0,
+    bank: 'Banco Uno',
+    received_at: '2027-01-03T12:00:00Z',
+    movement_id: movement,
+    state: 'linked',
+  });
+  return { category, account, rule, movement };
 }
 
 const context = useDb(async (db) => {
@@ -219,7 +234,7 @@ describe('every table', () => {
   });
 
   it('lets service_role read the tables of the mail', async () => {
-    for (const table of ['fin_rules', 'fin_settings', 'fin_ingest_keys', 'fin_readings']) {
+    for (const table of ['fin_emails', 'fin_rules', 'fin_settings', 'fin_ingest_keys', 'fin_readings']) {
       expect(await tablePrivileges(context().db, 'service_role', table), table).toEqual(['SELECT']);
     }
   });
@@ -282,7 +297,20 @@ describe('every function', () => {
   });
 
   it('is security definer only for the listed ones', async () => {
-    expect(await functionNames(untouched, 'prosecdef')).toEqual(CALLABLE);
+    expect(await functionNames(untouched, 'prosecdef')).toEqual([...CALLABLE, 'fin_ingest'].sort());
+  });
+
+  it('gives the mail entry to the server only', async () => {
+    expect(
+      await functionNames(
+        untouched,
+        `proname like 'fin\\_ingest%' and has_function_privilege('service_role', oid, 'execute')`,
+      ),
+    ).toEqual(['fin_ingest']);
+    expect(
+      await functionNames(untouched, `proname in ('fin_movement_reviews', 'fin_set_movement_category')
+        and has_function_privilege('service_role', oid, 'execute')`),
+    ).toEqual([]);
   });
 
   it('lets service_role call only the server helpers among those of the mail', async () => {
