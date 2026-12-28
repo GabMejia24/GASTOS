@@ -51,6 +51,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 const logged = () => logs.flatMap((spy) => spy.mock.calls.map((call) => call.join(' '))).join('\n');
@@ -160,6 +161,12 @@ describe('finance-ingest', () => {
     ['a null email_id', { items: [item({ email_id: null })] }],
     ['a number as email_id', { items: [item({ email_id: 7 })] }],
     ['no position', { items: [item({ position: undefined })] }],
+    ['an empty email_id', { items: [item({ email_id: '' })] }],
+    ['an email_id of spaces', { items: [item({ email_id: '   ' })] }],
+    ['an email_id of hard spaces', { items: [item({ email_id: '\u00a0' })] }],
+    ['an email_id of NUL only', { items: [item({ email_id: '\u0000' })] }],
+    ['an email_id of 201 characters', { items: [item({ email_id: 'a'.repeat(201) })] }],
+    ['a position too large to store', { items: [item({ position: 1_000_000 })] }],
     ['a text position', { items: [item({ position: '0' })] }],
     ['a negative position', { items: [item({ position: -1 })] }],
     ['a fraction as position', { items: [item({ position: 1.5 })] }],
@@ -177,10 +184,63 @@ describe('finance-ingest', () => {
     const deps = fakeDeps();
     const items = [
       item({ amount: 'mucho', currency: 'XXX', occurred_on: '2027-99-99', received_at: '', kind: 'otro' }),
-      { email_id: '', position: 9_000_000 },
+      { email_id: 'a'.repeat(200), position: 999_999 },
     ];
     expect((await answer(deps, request({ items }))).status).toBe(200);
     expect(sent(deps)).toEqual(items);
+  });
+
+  it('measures the email_id once cleaned', async () => {
+    const deps = fakeDeps();
+    await answer(deps, request({ items: [item({ email_id: `${'a'.repeat(200)}\u0000` })] }));
+    expect(sent(deps)).toEqual([item({ email_id: 'a'.repeat(200) })]);
+  });
+
+  it.each([
+    ['rejects', () => Promise.reject(new Error('no'))],
+    ['never settles', () => new Promise<void>(() => {})],
+  ])('answers 413 though cancelling the body %s', async (_, cancel) => {
+    const long = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.enqueue(new Uint8Array(65_537)),
+      cancel,
+    });
+    expect(await answer(fakeDeps(), request(long))).toMatchObject({ status: 413, body: { error: 'too_large' } });
+  });
+
+  it('gives up on a body that does not arrive in 10 seconds', async () => {
+    vi.useFakeTimers();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const stalled = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode('{"items":')),
+      cancel,
+    });
+    const deps = fakeDeps();
+    let got: unknown;
+    const done = answer(deps, request(stalled)).then((value) => (got = value));
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(got).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
+    expect(got).toMatchObject({ status: 408, body: { error: 'timeout' } });
+    expect(cancel).toHaveBeenCalled();
+    expect(deps.ingest).not.toHaveBeenCalled();
+    expect(logged()).toBe('finance-ingest: timeout');
+  });
+
+  it('leaves no timer behind once the body is read', async () => {
+    vi.useFakeTimers();
+    await answer(fakeDeps(), request({ items: [] }));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('tells a body that could not be read from a database failure', async () => {
+    const broken = new ReadableStream<Uint8Array>({
+      pull: (controller) => controller.error(new Error(`Colmado Uno ${KEY}`)),
+    });
+    const deps = fakeDeps();
+    expect(await answer(deps, request(broken))).toMatchObject({ status: 503, body: { error: 'body_unreadable' } });
+    expect(deps.ingest).not.toHaveBeenCalled();
+    expect(logged()).toBe('finance-ingest: body_unreadable');
   });
 
   it('cleans what PostgreSQL would refuse in any text', async () => {

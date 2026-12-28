@@ -2,6 +2,9 @@
 
 export const MAX_BYTES = 64 * 1024;
 export const MAX_ITEMS = 100;
+/** What fin_emails can store; SQL would skip or renumber a notice beyond these. */
+const MAX_EMAIL_ID = 200;
+const MAX_POSITION = 999_999;
 
 /** The shape of the keys of fin_create_ingest_key. */
 export const isKey = (key: string | null): key is string => key !== null && /^[0-9a-f]{64}$/.test(key);
@@ -37,8 +40,9 @@ function toItem(value: unknown): Item | null {
   if (!isObject(value)) return null;
   const { email_id, position, ...rest } = value;
   if (typeof email_id !== 'string') return null;
-  if (typeof position !== 'number' || !Number.isInteger(position) || position < 0) return null;
+  if (typeof position !== 'number' || !Number.isInteger(position) || position < 0 || position > MAX_POSITION) return null;
   const item: Item = { email_id: clean(email_id), position };
+  if (item.email_id.trim() === '' || item.email_id.length > MAX_EMAIL_ID) return null;
   for (const [name, field] of Object.entries(rest)) {
     const known = TEXT_FIELDS.find((candidate) => candidate === name);
     if (!known || (field !== null && typeof field !== 'string')) return null;

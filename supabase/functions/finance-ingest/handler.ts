@@ -7,23 +7,40 @@ export interface Deps {
   ingest(keyHash: string, items: Item[]): Promise<Ingested>;
 }
 
-/** The body as text, or null once it passes the limit: Content-Length is not to be trusted. */
-async function readBody(request: Request): Promise<string | null> {
-  if (Number(request.headers.get('content-length')) > MAX_BYTES) return null;
+const BODY_MS = 10_000;
+
+type Body = { text: string } | 'too_large' | 'timeout';
+
+/** The body within the limits of size, whatever Content-Length says, and of time. */
+async function readBody(request: Request): Promise<Body> {
+  if (Number(request.headers.get('content-length')) > MAX_BYTES) return 'too_large';
   const reader = request.body?.getReader();
-  if (!reader) return '';
-  const decoder = new TextDecoder();
-  let text = '';
-  let bytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    bytes += value.byteLength;
-    if (bytes > MAX_BYTES) {
-      await reader.cancel();
-      return null;
+  if (!reader) return { text: '' };
+  // Never awaited: the source may fail to cancel, or never finish doing it.
+  const cancel = () => void reader.cancel().catch(() => {});
+  let late = false;
+  // Cancelling also ends the read that is waiting.
+  const timer = setTimeout(() => {
+    late = true;
+    cancel();
+  }, BODY_MS);
+  try {
+    const decoder = new TextDecoder();
+    let text = '';
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (late) return 'timeout';
+      if (done) return { text: text + decoder.decode() };
+      bytes += value.byteLength;
+      if (bytes > MAX_BYTES) {
+        cancel();
+        return 'too_large';
+      }
+      text += decoder.decode(value, { stream: true });
     }
-    text += decoder.decode(value, { stream: true });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -38,11 +55,18 @@ export async function handle(request: Request, deps: Deps): Promise<Response> {
   if (request.method !== 'POST') return refuse(405, 'method_not_allowed');
   const key = request.headers.get('x-ingest-key');
   if (!isKey(key)) return refuse(401, 'unauthorized');
+  let body: Body;
+  try {
+    body = await readBody(request);
+  } catch {
+    // The connection, not the database: worth sending again.
+    return refuse(503, 'body_unreadable');
+  }
+  if (body === 'too_large') return refuse(413, body);
+  if (body === 'timeout') return refuse(408, body);
   let count: number | undefined;
   try {
-    const body = await readBody(request);
-    if (body === null) return refuse(413, 'too_large');
-    const items = parseBatch(body);
+    const items = parseBatch(body.text);
     if (!items) return refuse(400, 'bad_request');
     if (items.length > MAX_ITEMS) return refuse(413, 'too_many_items');
     count = items.length;
