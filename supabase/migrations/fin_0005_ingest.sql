@@ -33,6 +33,8 @@ create table public.fin_emails (
   state text not null check (state in ('linked', 'unread', 'skipped')),
   -- The class of the notice: only transfers and card payments are joined in pairs.
   kind text check (kind in ('purchase', 'refund', 'transfer', 'card_payment', 'withdrawal', 'income', 'unread')),
+  -- The day this notice named: a joined movement keeps only that of the first one.
+  occurred_on date,
   primary key (user_id, email_id, position),
   foreign key (movement_id, user_id) references public.fin_movements (id, user_id)
     on delete set null (movement_id)
@@ -319,10 +321,18 @@ begin
     v.type := 'income';
   end if;
 
-  if v.account_id = v.to_account_id then
+  -- A notice may name where the money went as where it came from too.
+  if v_kind in ('transfer', 'card_payment')
+     and (v.account_id = v.to_account_id
+          or (v.to_account_id is null and v.ending = v.to_ending
+              -- An ending two banks share: a card does not pay itself.
+              and (v.account_id is null or (v_kind = 'card_payment' and exists (
+                    select 1 from public.fin_accounts x where x.id = v.account_id and x.kind = 'credit'))))) then
     v.account_id := null;
+    v.ending := null;
   end if;
-  if v_kind in ('purchase', 'refund') and v.account_id is null then
+  if (v_kind in ('purchase', 'refund') and v.account_id is null)
+     or (v_kind = 'card_payment' and v.to_ending is not null and v.to_account_id is null) then
     v.review := v.review || 'unknown_ending'::text;
   end if;
   -- Without a rate the pesos are null, and nothing is said.
@@ -333,14 +343,59 @@ begin
 end
 $$;
 
+-- One side, origin or destination, of two notices. 'different' is two known
+-- accounts; 'unregistered', a disagreement over an ending that is no account;
+-- 'missing', a side that one of them does not name.
+create function public.fin_ingest_side(p_account uuid, p_ending text, p_other uuid, p_other_ending text)
+returns text
+language sql immutable
+set search_path = ''
+as $$
+  select case
+    when p_account = p_other then 'equal'
+    when p_account <> p_other then 'different'
+    when coalesce(p_account::text, p_ending) is null
+      or coalesce(p_other::text, p_other_ending) is null then 'missing'
+    when p_ending = p_other_ending then 'equal'
+    else 'unregistered'
+  end
+$$;
+
+-- Whether two notices of own movements speak of the same money, as far as their
+-- sides tell: 'same', 'doubtful' (the user has to say) or 'different'. Two banks
+-- tell the two ends of a transfer, so nothing has to be equal; one bank repeating
+-- itself has to agree on a side.
+create function public.fin_ingest_compare(
+  p_movement public.fin_movements, p_other public.fin_movements, p_same_bank boolean)
+returns text
+language sql immutable
+set search_path = ''
+as $$
+  select case
+    when 'different' in (o.side, d.side) then 'different'
+    when 'unregistered' in (o.side, d.side) then
+      case when not p_same_bank and 'equal' in (o.side, d.side) then 'doubtful' else 'different' end
+    -- Together they may not leave and reach the same account.
+    when coalesce(p_movement.account_id, p_other.account_id)
+       = coalesce(p_movement.to_account_id, p_other.to_account_id) then 'different'
+    when p_same_bank and 'equal' not in (o.side, d.side) then 'different'
+    else 'same'
+  end
+  from (select public.fin_ingest_side(
+          p_movement.account_id, p_movement.ending, p_other.account_id, p_other.ending) as side) o,
+       (select public.fin_ingest_side(
+          p_movement.to_account_id, p_movement.to_ending, p_other.to_account_id, p_other.to_ending) as side) d
+$$;
+
 -- The movements that may be the other notice of this own transfer: told by one
--- notice only, of another bank, with nothing that contradicts it.
+-- notice only, of another bank. A discarded one still takes its other notice,
+-- so that it does not come back.
 create function public.fin_ingest_partners(p_movement public.fin_movements, p_bank text, p_email_id text)
-returns setof uuid
+returns table (id uuid, match text)
 language sql stable
 set search_path = ''
 as $$
-  select m.id
+  select m.id, c.match
     from public.fin_movements m
     join lateral (
       select count(*) as told,
@@ -351,27 +406,23 @@ as $$
         from public.fin_emails e
        where e.user_id = m.user_id and e.movement_id = m.id
     ) n on n.told = 1 and n.fits
+   cross join lateral (select public.fin_ingest_compare(p_movement, m, false) as match) c
    where m.user_id = p_movement.user_id
      and m.id <> p_movement.id
      and m.source = 'email'
-     and m.status <> 'discarded'
-     -- A suspected copy takes no notice away from the movement it copies.
-     and not ('duplicate' = any (m.review))
      and m.type in ('own', 'savings')
      and m.amount = p_movement.amount
      and m.currency = p_movement.currency
      and abs(m.occurred_on - p_movement.occurred_on) <= 2
-     -- Each side: the same account when both know it, else the same ending.
-     and coalesce(m.account_id = p_movement.account_id, m.ending = p_movement.ending, true)
-     and coalesce(m.to_account_id = p_movement.to_account_id, m.to_ending = p_movement.to_ending, true)
-     -- Together they may not leave and reach the same account.
-     and coalesce(
-       coalesce(m.account_id, p_movement.account_id) <> coalesce(m.to_account_id, p_movement.to_account_id), true)
+     and c.match <> 'different'
+     -- A suspected copy, discarded or not, takes no notice from what it copies.
+     and not ('duplicate' = any (m.review))
+     and (m.status <> 'discarded' or (m.duplicate_of is null and c.match = 'same'))
    order by n.received_at, m.id
 $$;
 
 -- The earlier movement this one may be a copy of. The same bank tells two
--- purchases apart by the time between its notices; two banks, only by the day.
+-- apart by the time between its notices; two banks, only by the day.
 create function public.fin_ingest_duplicate(
   p_movement public.fin_movements, p_bank text, p_email_id text, p_received_at timestamptz)
 returns uuid
@@ -382,7 +433,9 @@ as $$
     from public.fin_movements m
     join lateral (
       select bool_or(public.fin_normalize(e.bank) = public.fin_normalize(p_bank)) as same_bank,
+             -- The notice of this bank: its day and its arrival.
              bool_or(public.fin_normalize(e.bank) = public.fin_normalize(p_bank)
+                     and e.occurred_on = p_movement.occurred_on
                      and abs(extract(epoch from e.received_at - p_received_at)) <= 15 * 60) as soon,
              bool_or(e.email_id = p_email_id) as same_email,
              min(e.received_at) as received_at
@@ -392,23 +445,40 @@ as $$
    where m.user_id = p_movement.user_id
      and m.source = 'email'
      and m.status <> 'discarded'
-     and m.type = p_movement.type
      and m.amount = p_movement.amount
      and m.currency = p_movement.currency
-     and case
-           when p_movement.account_id is not null then m.account_id = p_movement.account_id
-           else m.account_id is null and n.same_bank and m.ending is not distinct from p_movement.ending
-         end
      -- A movement already told by this bank is judged by the rule of one bank.
      and case
-           when n.same_bank then m.occurred_on = p_movement.occurred_on and n.soon
-           else abs(m.occurred_on - p_movement.occurred_on) <= 1
+           -- Own money: by its two sides, whatever each notice calls the merchant.
+           when p_movement.type in ('own', 'savings') then
+             m.type in ('own', 'savings')
+             and case
+                   when n.same_bank then n.soon and public.fin_ingest_compare(p_movement, m, true) = 'same'
+                   else m.account_id = p_movement.account_id
+                        and abs(m.occurred_on - p_movement.occurred_on) <= 1
+                        and public.fin_ingest_compare(p_movement, m, false) <> 'different'
+                 end
+           else
+             m.type = p_movement.type
+             and case
+                   when p_movement.account_id is not null then m.account_id = p_movement.account_id
+                   else m.account_id is null and n.same_bank and m.ending is not distinct from p_movement.ending
+                 end
+             and case
+                   -- One bank naming two merchants speaks of two payments.
+                   when n.same_bank then n.soon and coalesce(
+                     nullif(public.fin_normalize(m.merchant), '')
+                       = nullif(public.fin_normalize(p_movement.merchant), ''), true)
+                   else abs(m.occurred_on - p_movement.occurred_on) <= 1
+                 end
          end
    order by n.received_at, m.created_at, m.id
    limit 1
 $$;
 
--- Fills what the movement did not know with what its second notice says.
+-- Fills what the movement did not know with what its second notice says. Status
+-- and reasons come from both, so the order of arrival does not matter. A
+-- discarded one stays as it is.
 create function public.fin_ingest_join(p_id uuid, p_movement public.fin_movements)
 returns void
 language plpgsql
@@ -424,18 +494,24 @@ begin
              select 1 from public.fin_accounts a
               where a.id = coalesce(m.to_account_id, p_movement.to_account_id) and a.kind = 'savings')
            then 'savings' else m.type end,
-    -- Held only for not knowing where it went: now it is known.
     status = case
-               when m.status = 'held' and m.review = '{unknown_destination}'
-                    and coalesce(m.to_account_id, p_movement.to_account_id) is not null then 'counted'
+               -- Nobody says where it went: the doubt of either notice holds it.
+               when coalesce(m.to_account_id, p_movement.to_account_id) is null then
+                 case when 'unknown_destination' = any (m.review || p_movement.review) then 'held' else m.status end
+               -- Held only for that: now it is known.
+               when m.status = 'held' and 'unknown_destination' = any (m.review)
+                    and m.review <@ '{unknown_destination,unknown_ending}' then 'counted'
                else m.status
              end,
     review = case
-               when coalesce(m.to_account_id, p_movement.to_account_id) is not null
-                 then array_remove(m.review, 'unknown_destination')
-               else m.review
+               when coalesce(m.to_account_id, p_movement.to_account_id) is null then array(
+                 select x.reason
+                   from unnest('{unknown_destination,unknown_ending}'::text[]) with ordinality x (reason, n)
+                  where x.reason = any (m.review || p_movement.review)
+                  order by x.n)
+               else array_remove(array_remove(m.review, 'unknown_destination'), 'unknown_ending')
              end
-   where m.id = p_id;
+   where m.id = p_id and m.status <> 'discarded';
 end
 $$;
 
@@ -450,6 +526,7 @@ as $$
 declare
   v public.fin_movements;
   v_partners uuid[] := '{}';
+  v_doubtful uuid;
   v_partner public.fin_movements;
   v_partner_bank text;
   v_copy_of uuid;
@@ -460,7 +537,10 @@ begin
   end if;
 
   if p_notice ->> 'kind' in ('transfer', 'card_payment') and v.type in ('own', 'savings') then
-    v_partners := array(select public.fin_ingest_partners(v, p_bank, p_email_id));
+    select coalesce(array_agg(x.id order by x.n) filter (where x.match = 'same'), '{}'),
+           (array_agg(x.id order by x.n) filter (where x.match = 'doubtful'))[1]
+      into v_partners, v_doubtful
+      from public.fin_ingest_partners(v, p_bank, p_email_id) with ordinality x (id, match, n);
   end if;
 
   if cardinality(v_partners) = 1 then
@@ -468,14 +548,16 @@ begin
     select * into v_partner from public.fin_movements m where m.id = v_partners[1];
     select e.bank into v_partner_bank from public.fin_emails e
      where e.user_id = p_user and e.movement_id = v_partner.id;
-    if not exists (select 1 from public.fin_ingest_partners(v_partner, v_partner_bank, p_email_id)) then
+    if not exists (
+      select 1 from public.fin_ingest_partners(v_partner, v_partner_bank, p_email_id) x where x.match = 'same') then
       perform public.fin_ingest_join(v_partner.id, v);
       return v_partner.id;
     end if;
   end if;
 
   -- With doubts about its pair, or looking like one already saved.
-  v_copy_of := coalesce(v_partners[1], public.fin_ingest_duplicate(v, p_bank, p_email_id, p_received_at));
+  v_copy_of := coalesce(
+    v_partners[1], public.fin_ingest_duplicate(v, p_bank, p_email_id, p_received_at), v_doubtful);
   if v_copy_of is not null then
     v.status := 'held';
     v.review := v.review || 'duplicate'::text;
@@ -564,13 +646,14 @@ begin
       end if;
 
       if v_was is null then
-        insert into public.fin_emails (user_id, email_id, position, bank, received_at, movement_id, state, kind)
+        insert into public.fin_emails (
+          user_id, email_id, position, bank, received_at, movement_id, state, kind, occurred_on)
         values (v_user, v_email.email_id, v_email.pos, v_email.bank, v_email.received_at, v_movement, v_state,
-                v_notice ->> 'kind');
+                v_notice ->> 'kind', (v_notice ->> 'occurred_on')::date);
       elsif v_state <> 'unread' then
         update public.fin_emails m set
           bank = v_email.bank, received_at = v_email.received_at, movement_id = v_movement,
-          state = v_state, kind = v_notice ->> 'kind'
+          state = v_state, kind = v_notice ->> 'kind', occurred_on = (v_notice ->> 'occurred_on')::date
          where m.user_id = v_user and m.email_id = v_email.email_id and m.position = v_email.pos;
       end if;
     exception when data_exception or integrity_constraint_violation then
@@ -726,6 +809,8 @@ revoke all on function
   public.fin_ingest_match(uuid, text, text),
   public.fin_ingest_account(uuid, text, text),
   public.fin_ingest_build(uuid, text, timestamptz, jsonb),
+  public.fin_ingest_side(uuid, text, uuid, text),
+  public.fin_ingest_compare(public.fin_movements, public.fin_movements, boolean),
   public.fin_ingest_partners(public.fin_movements, text, text),
   public.fin_ingest_duplicate(public.fin_movements, text, text, timestamptz),
   public.fin_ingest_join(uuid, public.fin_movements),

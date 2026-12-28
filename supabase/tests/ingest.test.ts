@@ -921,30 +921,6 @@ describe('two notices of one transfer', () => {
     expect(await movements(db)).toHaveLength(count);
   });
 
-  it.each<[string, Item]>([
-    ['the same bank', { bank: 'Banco Uno' }],
-    ['another amount', { amount: '101' }],
-    ['another currency', { currency: 'USD' }],
-  ])('are not joined with %s', async (_name, over) => {
-    const { db } = context();
-    await ingest(db, [paid(), received(over)]);
-    expect((await movements(db)).map((m) => m.type)).toEqual(['own', 'own']);
-  });
-
-  it.each<[string, Item, Item]>([
-    ['destinations', { to_ending: '3333' }, {}],
-    ['origins', {}, { ending: '5555' }],
-    ['unregistered destinations', { to_ending: '8888' }, { to_ending: '7777' }],
-    ['the same account on both ends', { to_ending: null }, { to_ending: '4444' }],
-  ])('are not joined with contradictory %s', async (_name, payer, receiver) => {
-    const { db } = context();
-    await holder(db);
-    await ingest(db, [paid({ merchant: 'Persona Inventada', ...payer }), received(receiver)]);
-    // Both are transfers of their own: only the sides keep them apart.
-    expect(await movements(db)).toHaveLength(2);
-    expect((await movements(db)).filter((m) => m.type === 'expense')).toEqual([]);
-  });
-
   it('never overwrite a side', async () => {
     const { db, data } = context();
     await ingest(db, [paid()]);
@@ -1258,6 +1234,290 @@ describe('the sums still reconcile', () => {
       [data.savings]: 1010,
       [data.debit]: 1150,
       [data.cash]: 1040,
+    });
+  });
+});
+
+/**
+ * Money counted once. Every account starts at 1000 and every notice is of 100, so
+ * a balance says how many times a payment counted.
+ */
+describe('one payment told by several notices', () => {
+  const ACCOUNTS = ['card', 'card2', 'savings', 'debit', 'debit2', 'cash'] as const;
+  type Balances = Partial<Record<(typeof ACCOUNTS)[number], number>>;
+
+  async function balances(db: PGlite): Promise<Record<string, number>> {
+    const { rows } = await run<{ v: { account_id: string; balance: number }[] }>(
+      db,
+      a,
+      'select public.fin_account_balances() as v',
+    );
+    const { data } = context();
+    return Object.fromEntries(ACCOUNTS.map((k) => [k, rows[0]!.v.find((r) => r.account_id === data[k])!.balance]));
+  }
+  const expected = (changed: Balances) => ({
+    ...Object.fromEntries(ACCOUNTS.map((k) => [k, 1000])),
+    ...changed,
+  });
+
+  async function start(db: PGlite) {
+    const { data } = context();
+    for (const k of ACCOUNTS) {
+      await insert(db, 'fin_balances', {
+        user_id: USER_A,
+        account_id: data[k],
+        currency: 'DOP',
+        amount: 1000,
+        noted_at: '2027-01-01T00:00:00-04:00',
+      });
+    }
+    await insert(db, 'fin_settings', { user_id: USER_A, holder_name: 'Persona Inventada' });
+  }
+
+  const orders = <T>(list: T[]): T[][] =>
+    list.length < 2 ? [list] : list.flatMap((x, i) => orders(list.filter((_, j) => j !== i)).map((o) => [x, ...o]));
+
+  interface Outcome {
+    /** Status and reasons of each movement, in any order. */
+    movements: string[];
+    balances: Balances;
+  }
+
+  const outcome = async (db: PGlite) => ({
+    movements: (await movements(db)).map((m) => [m.status, ...m.review].join(' ')).sort(),
+    balances: await balances(db),
+  });
+
+  /** Sends the notices one by one, in every order, each order from scratch. */
+  async function everyOrder(notices: Item[], want: (order: Item[]) => Outcome) {
+    const { db } = context();
+    await start(db);
+    for (const order of orders(notices)) {
+      await db.exec('savepoint one_order');
+      for (const notice of order) await ingest(db, [notice]);
+      const { movements: listed, balances: changed } = want(order);
+      expect(await outcome(db), order.map((n) => n.email_id).join(' then ')).toEqual({
+        movements: [...listed].sort(),
+        balances: expected(changed),
+      });
+      await db.exec('rollback to savepoint one_order; release savepoint one_order');
+    }
+  }
+
+  const transfer = (time: string, over: Item = {}) =>
+    at(time, { kind: 'transfer', ending: '4444', to_ending: '0014', merchant: 'Pago', ...over });
+  const payment = (time: string, over: Item = {}) =>
+    at(time, { kind: 'card_payment', bank: 'Banco Dos', ending: null, to_ending: '0014', merchant: 'Abono', ...over });
+  /** A holder-name transfer whose notice names no destination. */
+  const unnamed = (time: string, over: Item = {}) =>
+    transfer(time, { to_ending: null, merchant: 'Persona Inventada', ...over });
+
+  const once = { movements: ['counted'], balances: { debit: 900, card2: 900 } };
+  const HELD = 'held duplicate';
+
+  it.each(['0014', '2020'])('takes the card itself named as origin (%s) for no origin', async (ending) => {
+    const { db, data } = context();
+    await insert(db, 'fin_account_endings', { user_id: USER_A, account_id: data.card2, ending: '2020' });
+    await everyOrder([transfer('10:00'), payment('10:05', { ending })], () => once);
+    await ingest(db, [payment('12:00', { ending })]);
+    expect(await movements(db)).toMatchObject([{ account_id: null, ending: null, to_account_id: data.card2 }]);
+  });
+
+  it('does not add debt to a card named as origin whose ending two banks share', async () => {
+    const { db, data } = context();
+    await start(db);
+    await insert(db, 'fin_account_endings', { user_id: USER_A, account_id: data.card, ending: '0014' });
+    await ingest(db, [payment('10:05', { ending: '0014' })]);
+    expect(await outcome(db)).toEqual({ movements: ['counted unknown_ending'], balances: expected({}) });
+  });
+
+  it('does the same with an unregistered ending on both sides', async () => {
+    const { db } = context();
+    expect(await one(db, { kind: 'card_payment', ending: '7777', to_ending: '7777' })).toMatchObject({
+      ending: null,
+      to_ending: '7777',
+    });
+  });
+
+  it('holds the second notice of one bank when a side is missing', async () => {
+    const pay = transfer('10:00', { to_ending: '1111' });
+    const receipt = payment('10:01', { bank: 'Banco Uno', to_ending: '1111' });
+    await everyOrder([pay, receipt], (order) => ({
+      movements: ['counted', HELD],
+      balances: { card: 900, debit: order[0] === pay ? 900 : 1000 },
+    }));
+  });
+
+  it('holds a second notice of the bank that receives, joined or not', async () => {
+    await everyOrder([transfer('10:00'), payment('10:05'), payment('10:06')], () => ({
+      movements: ['counted', HELD],
+      balances: { debit: 900, card2: 900 },
+    }));
+  });
+
+  it('holds a second notice of the bank that pays, joined or not', async () => {
+    await everyOrder([transfer('10:00'), transfer('10:01'), payment('10:05')], () => ({
+      movements: ['counted', HELD],
+      balances: { debit: 900, card2: 900 },
+    }));
+  });
+
+  it('compares with the day of the notice of that bank, not of the joined movement', async () => {
+    const next = { occurred_on: '2027-01-06', received_at: '2027-01-06T10:00:00-04:00' };
+    const later = { occurred_on: '2027-01-06', received_at: '2027-01-06T10:01:00-04:00' };
+    const { db } = context();
+    await start(db);
+    await ingest(db, [transfer('10:00')]);
+    await ingest(db, [payment('10:00', next)]);
+    await ingest(db, [payment('10:00', later)]);
+    expect(await outcome(db)).toEqual({
+      movements: ['counted', HELD],
+      balances: expected({ debit: 900, card2: 900 }),
+    });
+  });
+
+  it.each(['4444', '9999'])('holds it when the origins %s and 8888 disagree over an unregistered ending', async (ending) => {
+    const pay = transfer('10:00', { ending });
+    const receipt = payment('10:05', { ending: '8888' });
+    await everyOrder([pay, receipt], (order) => ({
+      movements: ['counted', HELD],
+      balances: { card2: 900, debit: ending === '4444' && order[0] === pay ? 900 : 1000 },
+    }));
+  });
+
+  it('holds it when the destinations disagree over an unregistered ending', async () => {
+    const pay = transfer('10:00', { to_ending: '7777', merchant: 'Persona Inventada' });
+    const receipt = payment('10:05', { ending: '4444' });
+    await everyOrder([pay, receipt], (order) =>
+      order[0] === pay
+        ? { movements: ['held unknown_destination', HELD], balances: {} }
+        : { movements: ['counted', 'held unknown_destination duplicate'], balances: { debit: 900, card2: 900 } },
+    );
+  });
+
+  it('keeps two payments from two known accounts', async () => {
+    await everyOrder([transfer('10:00'), payment('10:05', { ending: '5555' })], () => ({
+      movements: ['counted', 'counted'],
+      balances: { debit: 900, debit2: 900, card2: 800 },
+    }));
+  });
+
+  it('stays held while neither notice knows the destination', async () => {
+    await everyOrder([unnamed('10:00'), payment('10:05', { to_ending: '7777' })], () => ({
+      movements: ['held unknown_destination unknown_ending'],
+      balances: {},
+    }));
+  });
+
+  it('counts once one notice knows the destination', async () => {
+    await everyOrder([unnamed('10:00'), payment('10:05')], () => once);
+  });
+
+  it.each<[string, Item]>([
+    ['another amount', { amount: '101' }],
+    ['another currency', { currency: 'USD' }],
+  ])('are two movements with %s', async (_name, over) => {
+    // Two dollars are 6000 pesos at the rate of the month.
+    const paid = over.amount ? 101 : 6000;
+    await everyOrder([transfer('10:00'), payment('10:05', over)], () => ({
+      movements: ['counted', 'counted'],
+      balances: { debit: 900, card2: 900 - paid },
+    }));
+  });
+
+  it.each<[string, Item, Item, Balances]>([
+    ['destinations', { to_ending: '3333' }, {}, { debit: 900, savings: 1100, card2: 900 }],
+    ['origins', {}, { ending: '5555' }, { debit: 900, debit2: 900, card2: 800 }],
+    ['unregistered destinations', { to_ending: '8888', merchant: 'Persona Inventada' }, { to_ending: '7777' }, {}],
+    ['the same account on both ends', { to_ending: null, merchant: 'Persona Inventada' }, { to_ending: '4444' }, {}],
+  ])('are two movements with contradictory %s', async (name, payer, receiver, changed) => {
+    const review: Record<string, string[]> = {
+      'unregistered destinations': ['held unknown_destination', 'counted unknown_ending'],
+      'the same account on both ends': ['held unknown_destination', 'counted'],
+    };
+    await everyOrder([transfer('10:00', payer), payment('10:05', receiver)], () => ({
+      movements: review[name] ?? ['counted', 'counted'],
+      balances: name === 'the same account on both ends' ? { debit: 1100 } : changed,
+    }));
+  });
+
+  it.each(['payer first', 'receiver first'])('does not bring back a discarded payment, %s', async (order) => {
+    const { db } = context();
+    await start(db);
+    const [first, second] =
+      order === 'payer first' ? [transfer('10:00'), payment('10:05')] : [payment('10:05'), transfer('10:00')];
+    await ingest(db, [first]);
+    await db.query("update public.fin_movements set status = 'discarded'");
+    const before = await movements(db);
+    expect(await ingest(db, [second])).toMatchObject({ saved: 1, pending: 0 });
+    expect(await movements(db)).toEqual(before);
+    expect((await emails(db)).map((e) => e.movement_id)).toEqual([before[0]!.id, before[0]!.id]);
+    expect(await balances(db)).toEqual(expected({}));
+  });
+
+  it.each(['with its reason', 'resolved'])('lets a discarded copy %s absorb nothing', async (how) => {
+    const { db } = context();
+    await start(db);
+    await ingest(db, [transfer('10:00'), transfer('10:01'), payment('10:05')]);
+    await db.query("update public.fin_movements set status = 'discarded' where duplicate_of is not null");
+    if (how === 'resolved') await db.query("update public.fin_movements set review = '{}'");
+    await ingest(db, [payment('12:00')]);
+    expect(await outcome(db)).toMatchObject({
+      balances: expected({ debit: 900, card2: 800 }),
+    });
+    expect((await movements(db)).map((m) => m.status).sort()).toEqual(['counted', 'counted', 'discarded']);
+  });
+
+  it.each<[string, Item, Item]>([
+    ['cards', { bank: 'Banco Uno', to_ending: '0014' }, { bank: 'Banco Uno', to_ending: '1111' }],
+    ['unregistered cards', { to_ending: '7777' }, { to_ending: '8888' }],
+  ])('never takes payments to two %s for copies', async (name, first, second) => {
+    const unknown = name === 'cards' ? 'counted' : 'counted unknown_ending';
+    await everyOrder([payment('10:00', first), payment('10:01', second)], () => ({
+      movements: [unknown, unknown],
+      balances: name === 'cards' ? { card: 900, card2: 900 } : {},
+    }));
+  });
+
+  it('never takes transfers to two own accounts for copies', async () => {
+    await everyOrder([transfer('10:00'), transfer('10:01', { to_ending: '3333' })], () => ({
+      movements: ['counted', 'counted'],
+      balances: { debit: 800, card2: 900, savings: 1100 },
+    }));
+  });
+
+  it.each<[string, Item]>([
+    ['purchases', {}],
+    ['refunds', { kind: 'refund' }],
+    ['transfers to people', { kind: 'transfer', to_ending: '9999' }],
+  ])('keeps two %s of different merchants minutes apart', async (_name, over) => {
+    const { db } = context();
+    await ingest(db, [at('10:00', { ...over, merchant: 'Colmado Uno' }), at('10:05', { ...over, merchant: 'Colmado Dos' })]);
+    expect((await movements(db)).map((m) => m.status)).toEqual(['counted', 'counted']);
+  });
+
+  it.each<[string, string, Item]>([
+    ['the same merchant written differently', 'COLMADO  ÚNO', {}],
+    ['a notice without merchant', '', {}],
+    ['another merchant told by another bank', 'Colmado Dos', { bank: 'PayPal' }],
+  ])('still holds %s', async (_name, merchant, over) => {
+    const { db } = context();
+    await ingest(db, [at('10:00'), at('10:05', { ...over, merchant })]);
+    expect((await movements(db)).map((m) => m.status).sort()).toEqual(['counted', 'held']);
+  });
+
+  it.each<[string, string | null, string[]]>([
+    ['unregistered', '7777', ['unknown_ending']],
+    ['of two banks', '6060', ['unknown_ending']],
+    ['absent', null, []],
+  ])('says so of a paid card %s, and counts it', async (_name, ending, review) => {
+    const { db, data } = context();
+    for (const account_id of [data.card, data.card2]) {
+      await insert(db, 'fin_account_endings', { user_id: USER_A, account_id, ending: '6060' });
+    }
+    expect(await one(db, { kind: 'card_payment', ending: '4444', to_ending: ending })).toMatchObject({
+      status: 'counted',
+      review,
     });
   });
 });
