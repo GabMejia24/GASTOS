@@ -1569,6 +1569,26 @@ describe('one payment told by several notices', () => {
     }));
   });
 
+  const withdrawal = (time: string) => at(time, { kind: 'withdrawal', ending: '4444', merchant: 'Retiro' });
+
+  it.each<[string, Item]>([
+    ['the same bank, to an unregistered card', { bank: 'Banco Uno', to_ending: '7777' }],
+    ['another bank, to an unregistered card', { to_ending: '7777' }],
+    ['the same bank, to no card', { bank: 'Banco Uno', to_ending: null }],
+  ])('never takes a withdrawal and a payment for one: %s', async (_name, over) => {
+    await everyOrder([withdrawal('10:00'), payment('10:05', { ...over, ending: '4444' })], () => ({
+      movements: ['counted', over.to_ending ? 'counted unknown_ending' : 'counted'],
+      balances: { debit: 800, cash: 1100 },
+    }));
+  });
+
+  it('holds the second notice of a withdrawal', async () => {
+    await everyOrder([withdrawal('10:00'), withdrawal('10:01')], () => ({
+      movements: ['counted', HELD],
+      balances: { debit: 900, cash: 1100 },
+    }));
+  });
+
   describe('after a payment is discarded', () => {
     const P = () => transfer('10:00');
     const R = () => payment('10:05');

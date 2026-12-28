@@ -425,9 +425,10 @@ $$;
 
 -- The earlier movement this one may be a copy of. The same bank tells two
 -- apart by the time between its notices; two banks, only by the day. Own money
--- the user discarded is still seen when its bank repeats it.
+-- the user discarded is still seen when its bank repeats it. Cash taken out is
+-- never the same as a transfer or a card payment.
 create function public.fin_ingest_duplicate(
-  p_movement public.fin_movements, p_bank text, p_email_id text, p_received_at timestamptz)
+  p_movement public.fin_movements, p_kind text, p_bank text, p_email_id text, p_received_at timestamptz)
 returns uuid
 language sql stable
 set search_path = ''
@@ -441,6 +442,7 @@ as $$
                      and e.occurred_on = p_movement.occurred_on
                      and abs(extract(epoch from e.received_at - p_received_at)) <= 15 * 60) as soon,
              bool_or(e.email_id = p_email_id) as same_email,
+             bool_or(e.kind = 'withdrawal') as withdrawal,
              min(e.received_at) as received_at
         from public.fin_emails e
        where e.user_id = m.user_id and e.movement_id = m.id
@@ -457,6 +459,7 @@ as $$
            -- Own money: by its two sides, whatever each notice calls the merchant.
            when p_movement.type in ('own', 'savings') then
              m.type in ('own', 'savings')
+             and n.withdrawal = (p_kind = 'withdrawal')
              and case
                    when n.same_bank then n.soon and public.fin_ingest_compare(p_movement, m, true) <> 'different'
                    else m.account_id = p_movement.account_id
@@ -562,7 +565,8 @@ begin
 
   -- With doubts about its pair, or looking like one already saved.
   v_copy_of := coalesce(
-    v_partners[1], public.fin_ingest_duplicate(v, p_bank, p_email_id, p_received_at), v_doubtful);
+    v_partners[1], public.fin_ingest_duplicate(v, p_notice ->> 'kind', p_bank, p_email_id, p_received_at),
+    v_doubtful);
   if v_copy_of is not null then
     v.status := 'held';
     v.review := v.review || 'duplicate'::text;
@@ -817,7 +821,7 @@ revoke all on function
   public.fin_ingest_side(uuid, text, uuid, text),
   public.fin_ingest_compare(public.fin_movements, public.fin_movements, boolean),
   public.fin_ingest_partners(public.fin_movements, text, text),
-  public.fin_ingest_duplicate(public.fin_movements, text, text, timestamptz),
+  public.fin_ingest_duplicate(public.fin_movements, text, text, text, timestamptz),
   public.fin_ingest_join(uuid, public.fin_movements),
   public.fin_ingest_movement(uuid, text, text, timestamptz, jsonb),
   public.fin_ingest(text, jsonb),
