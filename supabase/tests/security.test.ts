@@ -8,9 +8,17 @@ const TABLES = [
   'fin_balances',
   'fin_budgets',
   'fin_categories',
+  'fin_ingest_keys',
   'fin_movements',
   'fin_rates',
+  'fin_readings',
+  'fin_rules',
+  'fin_settings',
 ];
+
+/** The client reads these two only through fin_mail_status. */
+const HIDDEN = ['fin_ingest_keys', 'fin_readings'];
+const READABLE = TABLES.filter((table) => !HIDDEN.includes(table));
 
 /** The only functions a signed-in user may call, all of them security definer. */
 const CALLABLE = [
@@ -18,18 +26,24 @@ const CALLABLE = [
   'fin_archive_account',
   'fin_archive_category',
   'fin_category_movements',
+  'fin_create_ingest_key',
+  'fin_delete_rule',
+  'fin_mail_status',
   'fin_month_comparison',
   'fin_month_summary',
   'fin_month_top',
+  'fin_revoke_ingest_key',
   'fin_save_account',
   'fin_save_category',
+  'fin_save_rule',
+  'fin_save_settings',
   'fin_set_balance',
   'fin_set_budget',
   'fin_set_rate',
   'fin_start',
 ];
 
-/** One call of each function that changes something; $1 is a category and $2 an account. */
+/** One call of each function that changes something; $1 is a category, $2 an account and $3 a rule. */
 const WRITES: Record<string, string> = {
   fin_start: 'fin_start()',
   fin_save_category: "fin_save_category($1, 'X', 'casa')",
@@ -39,12 +53,18 @@ const WRITES: Record<string, string> = {
   fin_set_balance: "fin_set_balance($2, 'DOP', 1)",
   fin_set_budget: "fin_set_budget($1, '2027-01-01', 1)",
   fin_set_rate: "fin_set_rate('2027-01-01', 1)",
+  fin_save_rule: "fin_save_rule(null, 'Cine', $1)",
+  fin_delete_rule: 'fin_delete_rule($3)',
+  fin_save_settings: "fin_save_settings(1, 1, 'X', false)",
+  fin_create_ingest_key: 'fin_create_ingest_key()',
+  fin_revoke_ingest_key: 'fin_revoke_ingest_key()',
 };
 
 /** And of each one that only reads. */
 const READS: Record<string, string> = {
   fin_account_balances: 'fin_account_balances()',
   fin_category_movements: "fin_category_movements('2027-01-01', $1)",
+  fin_mail_status: 'fin_mail_status()',
   fin_month_comparison: "fin_month_comparison('2027-01-01')",
   fin_month_summary: "fin_month_summary('2027-01-01')",
   fin_month_top: "fin_month_top('2027-01-01', 5)",
@@ -52,15 +72,17 @@ const READS: Record<string, string> = {
 const CALLS = { ...WRITES, ...READS };
 
 /** Only the parameters the call uses, renumbered from $1. */
-function bind(call: string, category: string, account: string): [string, string[]] {
-  if (call.includes('$1')) return [`select public.${call}`, [category]];
-  if (call.includes('$2')) return [`select public.${call.replace('$2', '$1')}`, [account]];
+function bind(call: string, owned: Owned): [string, string[]] {
+  for (const [i, id] of [owned.category, owned.account, owned.rule].entries()) {
+    if (call.includes(`$${i + 1}`)) return [`select public.${call.replace(`$${i + 1}`, '$1')}`, [id]];
+  }
   return [`select public.${call}`, []];
 }
 
 interface Owned {
   category: string;
   account: string;
+  rule: string;
 }
 
 /** A row in every table. */
@@ -88,7 +110,11 @@ async function seedUser(db: PGlite, user: string): Promise<Owned> {
     category_id: category,
     account_id: account,
   });
-  return { category, account };
+  const rule = await insert(db, 'fin_rules', { ...own, contains: 'Colmado', category_id: category });
+  await insert(db, 'fin_settings', own);
+  await insert(db, 'fin_ingest_keys', { ...own, key_hash: user.slice(-1).repeat(64) });
+  await insert(db, 'fin_readings', { ...own, last_read_at: '2027-01-15T11:00:00Z' });
+  return { category, account, rule };
 }
 
 const context = useDb(async (db) => {
@@ -175,9 +201,16 @@ describe('every table', () => {
     }
   });
 
-  it('gives authenticated select and nothing else', async () => {
+  it('gives authenticated select, except on the hidden ones, and nothing else', async () => {
     const { db } = context();
-    for (const table of TABLES) {
+    for (const table of HIDDEN) {
+      expect(await tablePrivileges(db, 'authenticated', table), table).toEqual([]);
+      for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) {
+        expect(await hasColumnPrivilege(db, 'authenticated', table, privilege), table).toBe(false);
+      }
+      await fails(db, a, `select * from public.${table}`, [], '42501', `permission denied for table ${table}`);
+    }
+    for (const table of READABLE) {
       expect(await tablePrivileges(db, 'authenticated', table), table).toEqual(['SELECT']);
       for (const privilege of ['INSERT', 'UPDATE', 'REFERENCES']) {
         expect(await hasColumnPrivilege(db, 'authenticated', table, privilege), table).toBe(false);
@@ -185,9 +218,15 @@ describe('every table', () => {
     }
   });
 
+  it('lets service_role read the tables of the mail', async () => {
+    for (const table of ['fin_rules', 'fin_settings', 'fin_ingest_keys', 'fin_readings']) {
+      expect(await tablePrivileges(context().db, 'service_role', table), table).toEqual(['SELECT']);
+    }
+  });
+
   it('shows each account its own rows only, and none without a session', async () => {
     const { db } = context();
-    for (const table of TABLES) {
+    for (const table of READABLE) {
       for (const [actor, id] of [
         [a, USER_A],
         [b, USER_B],
@@ -246,6 +285,28 @@ describe('every function', () => {
     expect(await functionNames(untouched, 'prosecdef')).toEqual(CALLABLE);
   });
 
+  it('lets service_role call only the server helpers among those of the mail', async () => {
+    const added = [
+      'fin_create_ingest_key',
+      'fin_delete_rule',
+      'fin_lock_user',
+      'fin_mail_status',
+      'fin_normalize',
+      'fin_revoke_ingest_key',
+      'fin_rule_for',
+      'fin_save_rule',
+      'fin_save_settings',
+      'fin_settings_for',
+    ];
+    expect(await functionNames(untouched, `proname = any ('{${added.join(',')}}')`)).toEqual(added);
+    expect(
+      await functionNames(
+        untouched,
+        `proname = any ('{${added.join(',')}}') and has_function_privilege('service_role', oid, 'execute')`,
+      ),
+    ).toEqual(['fin_lock_user', 'fin_normalize', 'fin_rule_for', 'fin_settings_for']);
+  });
+
   it('lets authenticated call only those', async () => {
     expect(
       await functionNames(untouched, "has_function_privilege('authenticated', oid, 'execute')"),
@@ -258,7 +319,7 @@ describe('every function', () => {
 
   it.each(Object.entries(CALLS))('%s: anon cannot call it, nor anyone without a session', async (name, call) => {
     const { db, data } = context();
-    const [sql, params] = bind(call, data.a.category, data.a.account);
+    const [sql, params] = bind(call, data.a);
     const before = await snapshot(db, USER_A);
     await fails(db, 'anon', sql, params, '42501', `permission denied for function ${name}`);
     await fails(db, 'no_session', sql, params, 'P0001', 'not_found');
@@ -270,10 +331,10 @@ describe('every function', () => {
     const { db, data } = context();
     const locks = async () => (await db.query("select 1 from pg_locks where locktype = 'advisory'")).rows.length;
     expect(await locks()).toBe(0);
-    await run(db, a, ...bind(call, data.a.category, data.a.account));
+    await run(db, a, ...bind(call, data.a));
     expect(await locks()).toBe(1);
     // B takes a lock of its own, with another key.
-    await run(db, b, ...bind(call, data.b.category, data.b.account));
+    await run(db, b, ...bind(call, data.b));
     expect(await locks()).toBe(2);
   });
 
@@ -281,7 +342,7 @@ describe('every function', () => {
     const { db, data } = context();
     const before = await snapshot(db, USER_A);
     for (const call of Object.values(CALLS)) {
-      const [sql, params] = bind(call, data.a.category, data.a.account);
+      const [sql, params] = bind(call, data.a);
       if (params.length > 0) await fails(db, b, sql, params, 'P0001', 'not_found');
       else await run(db, b, sql, params);
     }
