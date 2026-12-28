@@ -4,6 +4,7 @@ import { AmountField, DayField, ErrorText, Options, SaveButton, TextField } from
 import { KINDS, kindOf } from '@/finance/kinds';
 import { AMOUNT_PROBLEM, amountText, formatMoney, parseAmount } from '@/finance/money';
 import type { Account, AccountInput, AccountKind, Currency } from '@/finance/types';
+import { useChanged } from '@/finance/useChanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
@@ -15,6 +16,7 @@ export function AccountSheet({ account, onClose }: Props) {
   const { accounts, balances } = useFinance();
   /** The account as it is now; `account` is the one the form was filled from. */
   const live = accounts.find((a) => a.id === account?.id);
+  const changed = useChanged(live ?? null);
   const [name, setName] = useState(account?.name ?? '');
   const [bank, setBank] = useState(account?.bank ?? '');
   const [kind, setKind] = useState<AccountKind>(account?.kind ?? 'debit');
@@ -61,8 +63,7 @@ export function AccountSheet({ account, onClose }: Props) {
   function read(): AccountInput | null {
     setError('');
     setProblem(null);
-    // Sending the form would undo what changed meanwhile.
-    if (account && JSON.stringify(live) !== JSON.stringify(account)) {
+    if (changed) {
       setError('Esta cuenta cambió mientras la editabas. Ciérrala y ábrela de nuevo.');
       setWarned(false);
       return null;

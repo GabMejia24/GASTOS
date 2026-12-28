@@ -354,3 +354,72 @@ describe('budgets', () => {
     expect(screen.getByText('archivada')).toHaveClass('muted');
   });
 });
+
+describe('the mail warning', () => {
+  const mail = (more: Record<string, unknown>) => ({
+    mail: { connected: true, last_read_at: '2027-01-18T15:45:00-04:00', last_email_at: '2027-01-17T09:05:00-04:00', ...more },
+  });
+  const notice = () => screen.queryByRole('link', { name: 'Revisar en Ajustes' })?.parentElement;
+  const said = () => notice()?.textContent?.replace(/\u00a0/g, ' ');
+
+  it('says since when the app has not read the email, and links to Ajustes', async () => {
+    await setup(mail({ late: true }));
+    expect(await screen.findByRole('link', { name: 'Revisar en Ajustes' })).toHaveAttribute('href', '/ajustes');
+    expect(said()).toContain('La app no ha leído tu correo desde el lunes 18 de enero, 3:45 p. m.');
+  });
+
+  it('says since when no bank has sent a notice', async () => {
+    await setup(mail({ silent: true }));
+    await screen.findByRole('link', { name: 'Revisar en Ajustes' });
+    expect(said()).toContain('No llegan avisos de ningún banco desde el domingo 17 de enero, 9:05 a. m.');
+  });
+
+  it('says only that it is late when both are so', async () => {
+    await setup(mail({ late: true, silent: true }));
+    await screen.findByRole('link', { name: 'Revisar en Ajustes' });
+    expect(said()).toContain('La app no ha leído tu correo');
+    expect(said()).not.toContain('avisos');
+  });
+
+  it.each([
+    [{ late: true, last_read_at: null }, 'La app todavía no ha leído tu correo.'],
+    [{ silent: true, last_email_at: null }, 'Todavía no ha llegado ningún aviso de un banco.'],
+  ])('manages without a date: %o', async (status, words) => {
+    await setup(mail(status));
+    await screen.findByRole('link', { name: 'Revisar en Ajustes' });
+    expect(said()).toContain(words);
+  });
+
+  it.each([
+    ['never connected', { mail: { connected: false, late: true, silent: true } }],
+    ['all is well', mail({})],
+  ])('says nothing when %s', async (_, more) => {
+    const { db } = await setup(more);
+    await waitFor(() => expect(db.names()).toContain('fin_mail_status'));
+    expect(notice()).toBeUndefined();
+  });
+
+  it('says nothing when the status cannot be loaded', async () => {
+    const db = createFakeDb(seed(mail({ late: true })));
+    db.fail('fin_mail_status');
+    render(<App config={config} client={createFakeAuth(session, db).client} />);
+    await screen.findByRole('navigation');
+    await act(async () => {});
+    expect(notice()).toBeUndefined();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('does not save a budget that changed elsewhere while it was edited', async () => {
+    const { db, user } = await setup();
+    await openBudget(user);
+    const field = screen.getByLabelText('Presupuesto');
+    await user.clear(field);
+    await user.type(field, '700');
+    await db.client.rpc('fin_set_budget', { p_category: 'food', p_month: JANUARY, p_amount: '900' });
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Este presupuesto cambió mientras lo editabas.');
+    expect(field).toHaveValue('700');
+    expect(budgetCalls(db)).toHaveLength(1);
+  });
+});

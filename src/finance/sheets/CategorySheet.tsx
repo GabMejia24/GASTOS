@@ -3,6 +3,7 @@ import { useFinance } from '@/finance/FinanceProvider';
 import { ErrorText, SaveButton, TextField } from '@/finance/fields';
 import { currentMonth, monthName } from '@/finance/months';
 import type { Category } from '@/finance/types';
+import { useChanged } from '@/finance/useChanged';
 import { useSave } from '@/finance/useSave';
 import { IconPicker } from '@/ui/IconPicker';
 import { iconName } from '@/ui/iconName';
@@ -19,6 +20,7 @@ export function CategorySheet({ category, onClose }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
   const unsaved = useId();
+  const changed = useChanged(categories.find((c) => c.id === category?.id) ?? null);
   // Archiving closes the sheet, so it waits until nothing typed would be lost.
   const edited = category !== undefined && (name !== category.name || icon !== category.icon);
 
@@ -31,9 +33,7 @@ export function CategorySheet({ category, onClose }: Props) {
       field.current!.focus();
       return;
     }
-    // Sending the form would undo what changed meanwhile.
-    const live = categories.find((c) => c.id === category?.id);
-    if (category && JSON.stringify(live) !== JSON.stringify(category)) {
+    if (changed) {
       setError('Esta categoría cambió mientras la editabas. Ciérrala y ábrela de nuevo.');
       return;
     }

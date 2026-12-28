@@ -515,12 +515,12 @@ describe('when the network returns', () => {
     expect(sent(db)).toHaveLength(3);
   });
 
-  it('leaves alone what was read well', async () => {
+  it('reads once more, with the rest of the data, what was read well', async () => {
     const { db } = setup();
     await shows('food ready m-food');
     await backOnline();
     await settle();
-    expect(sent(db)).toHaveLength(1);
+    expect(sent(db)).toHaveLength(2);
   });
 
   it('asks once when the provider reads again too', async () => {

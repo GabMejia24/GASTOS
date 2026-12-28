@@ -9,12 +9,18 @@ export const LIST_FAILED = 'No se pudieron cargar los gastos.';
 export const LIST_STALE = 'Esta lista puede estar desactualizada.';
 export const CHART_FAILED = 'No se pudo cargar esta gráfica.';
 export const CHART_STALE = 'Esta gráfica puede estar desactualizada.';
+export const STATUS_FAILED = 'No se pudo cargar el estado del correo.';
+export const STATUS_STALE = 'El estado del correo puede estar desactualizado.';
+export const SETTINGS_FAILED = 'No se pudieron cargar los ajustes del correo.';
+export const SETTINGS_STALE = 'Los ajustes del correo pueden estar desactualizados.';
+export const RULES_FAILED = 'No se pudieron cargar las reglas.';
+export const RULES_STALE = 'Esta lista de reglas puede estar desactualizada.';
 const UNKNOWN_OUTCOME = 'No sabemos si se guardó. Revisa la pantalla antes de repetirlo.';
 const REFUSED = 'No se pudo guardar. Inténtalo de nuevo en un momento.';
 
 const MESSAGES: Record<string, string> = {
   not_found: 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.',
-  category_archived: 'Esta categoría está archivada. Recupérala para ponerle presupuesto.',
+  category_archived: 'Esta categoría está archivada. Recupérala para usarla.',
   ending_taken: 'Otra cuenta de ese banco ya usa esa terminación.',
   category_required: 'Esta categoría no se puede archivar: ahí van los préstamos.',
   kind_fixed: 'El tipo de cuenta no se puede cambiar. Archívala y crea otra.',
@@ -34,6 +40,8 @@ export function errorMessage(error: unknown): string {
   if (Object.hasOwn(MESSAGES, message)) return MESSAGES[message]!;
   // The database names the index that refused the repeat.
   if (code === '23505' && message.includes('fin_categories')) return 'Ya tienes una categoría con ese nombre.';
+  if (code === '23505' && message.includes('fin_rules')) return 'Ya tienes una regla con ese texto.';
+  if (code === '23514' && message.includes('fin_rules')) return 'El texto de la regla necesita al menos 2 letras o números.';
   // Anything else, such as a lost answer or a gateway's, may come after the change was saved.
   return SQLSTATE.test(code) ? REFUSED : UNKNOWN_OUTCOME;
 }

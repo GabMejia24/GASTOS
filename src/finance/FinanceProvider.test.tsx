@@ -464,12 +464,14 @@ describe('the day changing while the app stays in sight', () => {
   ])('notices a day that passed during sleep when %s', async (_, wake) => {
     const { db, before } = await lastSecond();
     await act(async () => void wake());
-    expect(db.names(before)).toEqual([]);
+    // A focus is also a return to the app, which reads by itself.
+    const returns = db.calls.length - before;
+    expect([0, READS.length]).toContain(returns);
     vi.setSystemTime(new Date('2027-02-03T09:00:00-04:00'));
     await act(async () => void wake());
-    expect(db.names(before)).toEqual(READS);
+    expect(db.names(before + returns)).toEqual(READS);
     await act(async () => void wake());
-    expect(db.names(before)).toEqual(READS);
+    expect(db.names(before + returns)).toEqual(READS);
   });
 
   it('has no timer left once the screens are gone', async () => {
@@ -478,6 +480,55 @@ describe('the day changing while the app stays in sight', () => {
     signedIn.mockClear();
     await tick(61_000);
     expect(signedIn).not.toHaveBeenCalled();
+  });
+});
+
+describe('coming back to the app', () => {
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  const ways: [string, () => Promise<void>][] = [
+    ['it is seen again', becomeVisible],
+    ['the window gets the focus', () => act(async () => void window.dispatchEvent(new Event('focus')))],
+    ['the connection returns', backOnline],
+  ];
+
+  it.each(ways)('reads again when %s', async (_, comes) => {
+    const { db } = setup();
+    await ready();
+    const before = db.calls.length;
+    await comes();
+    expect(db.names(before)).toEqual(READS);
+  });
+
+  it('reads at most once every 30 seconds', async () => {
+    const { db } = setup();
+    await ready();
+    const before = db.calls.length;
+    for (const [, comes] of ways) await comes();
+    later(29_000);
+    await becomeVisible();
+    expect(db.names(before)).toEqual(READS);
+    later(1_000);
+    await becomeVisible();
+    expect(db.names(before)).toEqual([...READS, ...READS]);
+  });
+
+  it('does not take the focus moving inside the app for a return', async () => {
+    const { db } = setup();
+    const field = await ready();
+    const before = db.calls.length;
+    await act(async () => field.focus());
+    expect(db.names(before)).toEqual([]);
+  });
+
+  it('keeps what is on screen and what was typed while it reads', async () => {
+    const { db, user } = setup();
+    await user.type(await ready(), '12');
+    const held = db.hold('fin_month_summary');
+    await becomeVisible();
+    expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue('12');
+    await act(async () => held.stop());
+    expect(screen.getByLabelText('Presupuesto')).toHaveValue('12');
   });
 });
 
@@ -502,13 +553,6 @@ describe('the connection coming back', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('does nothing when what is on screen is fine', async () => {
-    const { db } = setup();
-    await ready();
-    const before = db.calls.length;
-    await backOnline();
-    expect(db.names(before)).toEqual([]);
-  });
 
   it('is not heard once the screens are gone', async () => {
     const db = createFakeDb(seed());
@@ -540,7 +584,7 @@ describe('leaving when nothing loads', () => {
 describe('messages', () => {
   it.each([
     ['not_found', 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.'],
-    ['category_archived', 'Esta categoría está archivada. Recupérala para ponerle presupuesto.'],
+    ['category_archived', 'Esta categoría está archivada. Recupérala para usarla.'],
     ['ending_taken', 'Otra cuenta de ese banco ya usa esa terminación.'],
     ['category_required', 'Esta categoría no se puede archivar: ahí van los préstamos.'],
     ['kind_fixed', 'El tipo de cuenta no se puede cambiar. Archívala y crea otra.'],

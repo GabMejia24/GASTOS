@@ -8,9 +8,13 @@ import type {
   CategoryMonth,
   CategoryMovement,
   Currency,
+  MailSettings,
+  MailSettingsInput,
+  MailStatus,
   MonthComparison,
   MonthSummary,
   MonthTop,
+  Rule,
 } from '@/finance/types';
 
 export type DataClient = Pick<SupabaseClient, 'from' | 'rpc'>;
@@ -32,6 +36,9 @@ export interface FinanceReader {
   comparison(month: string): Promise<MonthComparison>;
   /** The `count` categories where most was spent, from 1 to 20. */
   top(month: string, count: number): Promise<MonthTop>;
+  rules(): Promise<Rule[]>;
+  mailSettings(): Promise<MailSettings>;
+  mailStatus(): Promise<MailStatus>;
 }
 
 export interface FinanceApi extends FinanceReader {
@@ -43,7 +50,21 @@ export interface FinanceApi extends FinanceReader {
   setBalance(accountId: string, currency: Currency, amount: string): Promise<void>;
   setBudget(categoryId: string, month: string, amount: string): Promise<void>;
   setRate(month: string, rate: string): Promise<void>;
+  saveRule(rule: { id: string | null; contains: string; categoryId: string }): Promise<void>;
+  deleteRule(id: string): Promise<void>;
+  saveSettings(settings: MailSettingsInput): Promise<void>;
+  /** The only time the key can be seen. It replaces the one before. */
+  createIngestKey(): Promise<string>;
+  revokeIngestKey(): Promise<void>;
 }
+
+/** What the database uses while nothing has been saved. */
+export const DEFAULT_MAIL_SETTINGS: MailSettings = {
+  payrollAmount: null,
+  highAmount: 10000,
+  holderName: '',
+  summaryEmail: true,
+};
 
 type CategoryRow = { id: string; name: string; icon: string; role: 'debts' | null; archived_at: string | null };
 type AccountRow = {
@@ -84,6 +105,12 @@ type ComparisonRow = Pick<MonthComparison, 'month' | 'previous' | 'categories'> 
   previous_total: number;
   previous_full_total: number;
   missing_rate: boolean;
+};
+type RuleRow = { id: string; contains: string; category_id: string };
+type SettingsRow = { payroll_amount: number | null; high_amount: number; holder_name: string; summary_email: boolean };
+type StatusRow = Pick<MailStatus, 'connected' | 'late' | 'silent'> & {
+  last_read_at: string | null;
+  last_email_at: string | null;
 };
 type TopRow = Pick<MonthTop, 'refunds' | 'others' | 'top'> & { total_positive: number; others_count: number };
 
@@ -203,6 +230,43 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
       )) as TopRow;
       return { ...rest, totalPositive: total_positive, othersCount: others_count };
     },
+
+    async rules() {
+      const found = await rows<RuleRow>(client.from('fin_rules').select('id, contains, category_id'));
+      return found.map(({ category_id, ...rule }) => ({ ...rule, categoryId: category_id }));
+    },
+
+    async mailSettings() {
+      // Only the row of this account can be read, if it has one.
+      const [row] = await rows<SettingsRow>(
+        client.from('fin_settings').select('payroll_amount, high_amount, holder_name, summary_email'),
+      );
+      if (!row) return DEFAULT_MAIL_SETTINGS;
+      return {
+        payrollAmount: row.payroll_amount,
+        highAmount: row.high_amount,
+        holderName: row.holder_name,
+        summaryEmail: row.summary_email,
+      };
+    },
+
+    async mailStatus() {
+      const { last_read_at, last_email_at, ...rest } = (await send(client.rpc('fin_mail_status'))) as StatusRow;
+      return { ...rest, lastReadAt: last_read_at, lastEmailAt: last_email_at };
+    },
+
+    saveRule: ({ id, contains, categoryId }) =>
+      call('fin_save_rule', { p_id: id, p_contains: contains, p_category: categoryId }),
+    deleteRule: (id) => call('fin_delete_rule', { p_id: id }),
+    saveSettings: (s) =>
+      call('fin_save_settings', {
+        p_payroll: s.payrollAmount,
+        p_high: s.highAmount,
+        p_holder: s.holderName,
+        p_summary: s.summaryEmail,
+      }),
+    createIngestKey: async () => (await send(client.rpc('fin_create_ingest_key'))) as string,
+    revokeIngestKey: () => call('fin_revoke_ingest_key'),
 
     saveCategory: ({ id, name, icon }) => call('fin_save_category', { p_id: id, p_name: name, p_icon: icon }),
     archiveCategory: (id, archived) => call('fin_archive_category', { p_id: id, p_archived: archived }),

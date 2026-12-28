@@ -36,7 +36,7 @@ export function useRead<T>(
   question: (api: FinanceReader) => Promise<T>,
   { keep = false } = {},
 ): Read<T> {
-  const { ask, version, stale: sourceStale, kept } = useReadSource();
+  const { ask, version, stale: sourceStale, returning, kept } = useReadSource();
   const first = (): Held<T> => {
     const last = keep ? kept.get(key) : undefined;
     if (last?.data === undefined || (last.version !== version && !last.stale)) return nothing(key);
@@ -97,9 +97,14 @@ export function useRead<T>(
   const retryOnline = !sourceStale && (shown.status === 'failed' || shown.stale);
   useEffect(() => {
     if (!retryOnline) return;
-    window.addEventListener('online', start);
-    return () => window.removeEventListener('online', start);
-  }, [retryOnline, start]);
+    // The provider listens too, and first, as this is only added after a failure: when it
+    // reads again, asking here would ask twice.
+    const again = () => {
+      if (!returning()) start();
+    };
+    window.addEventListener('online', again);
+    return () => window.removeEventListener('online', again);
+  }, [retryOnline, returning, start]);
 
   const { status, data, stale } = shown;
   const updating = data !== null && !stale && shown.version < version;

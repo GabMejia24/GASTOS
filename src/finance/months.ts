@@ -89,3 +89,20 @@ export function daysLeft(month: string, now = new Date()): number | null {
   if (month !== current.month) return null;
   return monthLength(month) - current.day + 1;
 }
+
+/** An instant as 'lunes 18 de enero, 3:45 p. m.', to go inside a sentence. */
+export const momentOf = (instant: string): string =>
+  `${dayName(currentDay(new Date(instant))).toLowerCase()}, ${timeOf(instant)}`;
+
+/** The same on its own, with its year. */
+export const fullMoment = (instant: string): string => `${fullDate(currentDay(new Date(instant)))}, ${timeOf(instant)}`;
+
+/** 'hace 5 minutos': whole units, rounded down. */
+export function timeAgo(instant: string, now = new Date()): string {
+  const minutes = Math.floor((now.getTime() - new Date(instant).getTime()) / 60_000);
+  // The clock of the device may run behind that of the database.
+  if (minutes < 1) return 'hace un momento';
+  const [count, unit] =
+    minutes < 60 ? [minutes, 'minuto'] : minutes < 1440 ? [Math.floor(minutes / 60), 'hora'] : [Math.floor(minutes / 1440), 'día'];
+  return `hace ${count} ${unit}${count === 1 ? '' : 's'}`;
+}

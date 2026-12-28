@@ -100,3 +100,30 @@ export type MonthTop = {
 
 /** How a change or a read asked for by the user ended. */
 export type Result = { ok: true } | { ok: false; message: string };
+
+export type MailStatus = {
+  /** There is a key for the script to sign in with. */
+  connected: boolean;
+  lastReadAt: string | null;
+  lastEmailAt: string | null;
+  /** Too long without a reading. */
+  late: boolean;
+  /** Too long without a notice from any bank. */
+  silent: boolean;
+};
+
+export type MailSettings = {
+  payrollAmount: number | null;
+  highAmount: number;
+  holderName: string;
+  summaryEmail: boolean;
+};
+
+/** Amounts go to the database as text. */
+export type MailSettingsInput = Omit<MailSettings, 'payrollAmount' | 'highAmount'> & {
+  payrollAmount: string | null;
+  highAmount: string;
+};
+
+/** A merchant that contains this text goes to this category. */
+export type Rule = { id: string; contains: string; categoryId: string };

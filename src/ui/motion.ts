@@ -42,6 +42,11 @@ function copyOf(dialog: HTMLDialogElement) {
   dialog
     .querySelectorAll<HTMLInputElement>('input, textarea, select')
     .forEach((field, i) => (typed[i]!.value = field.value));
+  // What a sheet shows only once, such as a key, must not outlive it even in the copy.
+  body.querySelectorAll<HTMLInputElement>('[data-secret]').forEach((secret) => {
+    secret.value = '';
+    secret.textContent = '';
+  });
   body.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'));
 
   panel.append(body);

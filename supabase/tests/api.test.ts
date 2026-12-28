@@ -1,7 +1,7 @@
 // The app's own calls against the real SQL: a wrong parameter or key name shows here.
 import { createClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { createFinanceApi, type FinanceApi } from '../../src/finance/api.ts';
+import { createFinanceApi, DEFAULT_MAIL_SETTINGS, type FinanceApi } from '../../src/finance/api.ts';
 import type { AccountInput } from '../../src/finance/types.ts';
 import { DEV_KEY, DEV_USER, startServer } from './devServer.ts';
 import { SEED_NOW } from './seed.ts';
@@ -205,6 +205,48 @@ it('saves and archives an account, and writes its balance', async () => {
     code: 'P0001',
     message: 'ending_taken',
   });
+});
+
+it('keeps the key, the settings and the rules of the mail', async () => {
+  expect(await api.mailStatus()).toEqual({
+    connected: false,
+    lastReadAt: null,
+    lastEmailAt: null,
+    late: false,
+    silent: false,
+  });
+  expect(await api.mailSettings()).toEqual(DEFAULT_MAIL_SETTINGS);
+
+  expect(await api.createIngestKey()).toMatch(/^[0-9a-f]{64}$/);
+  expect(await api.mailStatus()).toMatchObject({ connected: true, lastReadAt: null });
+  await api.revokeIngestKey();
+  expect((await api.mailStatus()).connected).toBe(false);
+
+  await api.saveSettings({ payrollAmount: '45000.00', highAmount: '7500.50', holderName: 'Persona Inventada', summaryEmail: false });
+  expect(await api.mailSettings()).toEqual({
+    payrollAmount: 45000,
+    highAmount: 7500.5,
+    holderName: 'Persona Inventada',
+    summaryEmail: false,
+  });
+  await api.saveSettings({ payrollAmount: null, highAmount: '10000.00', holderName: '', summaryEmail: true });
+  expect(await api.mailSettings()).toEqual(DEFAULT_MAIL_SETTINGS);
+
+  const food = named(await api.categories(), 'Comida');
+  await api.saveRule({ id: null, contains: 'Comercio Inventado', categoryId: food.id });
+  const [rule] = await api.rules();
+  expect(rule).toEqual({ id: expect.any(String), contains: 'Comercio Inventado', categoryId: food.id });
+  // What the messages of the app recognise.
+  await expect(api.saveRule({ id: null, contains: 'COMERCIO INVENTADO', categoryId: food.id })).rejects.toMatchObject({
+    code: '23505',
+    message: expect.stringContaining('fin_rules'),
+  });
+  await expect(api.saveRule({ id: null, contains: 'á', categoryId: food.id })).rejects.toMatchObject({
+    code: '23514',
+    message: expect.stringContaining('fin_rules'),
+  });
+  await api.deleteRule(rule!.id);
+  expect(await api.rules()).toEqual([]);
 });
 
 it('sets a budget and the dollar rate', async () => {

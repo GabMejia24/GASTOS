@@ -298,6 +298,8 @@ describe('reading the list', () => {
     await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
     expect(await screen.findByText('Esta lista puede estar desactualizada.')).toBeInTheDocument();
     db.fail('fin_month_summary');
+    // Coming back reads again at most every 30 seconds.
+    vi.setSystemTime(Date.now() + 30_000);
     await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
     expect(await screen.findByText('No se pudieron actualizar tus datos.')).toBeInTheDocument();
     expect(screen.queryByText('Esta lista puede estar desactualizada.')).not.toBeInTheDocument();

@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useLeave } from '@/auth/useLeave';
 import { useFinance } from '@/finance/FinanceProvider';
+import { MailSection } from '@/finance/MailSection';
 import { MonthNav } from '@/finance/MonthNav';
 import { formatRate } from '@/finance/money';
 import { monthName } from '@/finance/months';
+import { RulesSection } from '@/finance/RulesSection';
 import { CategorySheet } from '@/finance/sheets/CategorySheet';
 import { RateSheet } from '@/finance/sheets/RateSheet';
 import { Start } from '@/finance/Start';
@@ -19,6 +21,8 @@ export function SettingsScreen() {
     <Screen title="Ajustes">
       <Categories />
       <DollarRate />
+      <MailSection />
+      <RulesSection />
       <div className="card">
         <button className="button secondary large" type="button" onClick={() => void leave()}>
           Salir de la sesión

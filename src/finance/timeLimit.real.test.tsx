@@ -93,7 +93,8 @@ describe('a server that stops answering', () => {
     silent = (address) => address.includes('/rest/v1/');
     await becomeVisible();
     await after(21_000);
-    expect(screen.getByRole('alert')).toHaveTextContent('No se pudieron actualizar tus datos.');
+    // The parts with a read of their own may say theirs too.
+    expect(screen.getByText('No se pudieron actualizar tus datos.')).toHaveAttribute('role', 'alert');
     expect(screen.getByRole('button', { name: 'Escribir la tasa' })).toBeInTheDocument();
   });
 });

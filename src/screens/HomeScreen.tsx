@@ -2,6 +2,7 @@ import { Link } from 'react-router';
 import { categoryPath } from '@/charts/categoryPath';
 import { BudgetBar } from '@/finance/BudgetBar';
 import { useFinance } from '@/finance/FinanceProvider';
+import { MailNotice } from '@/finance/MailNotice';
 import { MissingRate } from '@/finance/MissingRate';
 import { formatMoney } from '@/finance/money';
 import { MonthNav } from '@/finance/MonthNav';
@@ -26,6 +27,7 @@ function Month() {
     <>
       <MonthNav />
       <Figure month={month} summary={summary} />
+      <MailNotice />
       {missingRate && <MissingRate />}
       {held > 0 && (
         <p className="card home-notice">

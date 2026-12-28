@@ -4,6 +4,7 @@ import { AmountField, ErrorText, SaveButton } from '@/finance/fields';
 import { parseRate, rateText } from '@/finance/money';
 import { currentMonth, monthName } from '@/finance/months';
 import { rateReach } from '@/finance/rateReach';
+import { useChanged } from '@/finance/useChanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
@@ -24,6 +25,8 @@ export function RateSheet({ month, onClose }: Props) {
   const [problem, setProblem] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
+  // Only the month on screen is read: from another one nothing can be told.
+  const changed = useChanged(summary.month === month ? summary.usdRate : undefined);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -38,6 +41,10 @@ export function RateSheet({ month, onClose }: Props) {
     if (now !== readIn) {
       setReadIn(now);
       setError(MONTH_CHANGED);
+      return;
+    }
+    if (changed) {
+      setError('Esta tasa cambió mientras la editabas. Ciérrala y ábrela de nuevo.');
       return;
     }
     void save((api) => api.setRate(month, read.rate), onClose);

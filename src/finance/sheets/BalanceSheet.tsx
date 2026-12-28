@@ -3,6 +3,7 @@ import { useFinance } from '@/finance/FinanceProvider';
 import { AmountField, ErrorText, SaveButton } from '@/finance/fields';
 import { AMOUNT_PROBLEM, amountText, parseAmount } from '@/finance/money';
 import type { Account, Currency } from '@/finance/types';
+import { useChanged } from '@/finance/useChanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
@@ -24,6 +25,7 @@ export function BalanceSheet({ account, currency, onClose }: Props) {
   const [announced, setAnnounced] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
+  const changed = useChanged(balances.find((b) => b.accountId === account.id && b.currency === currency) ?? null);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -32,6 +34,10 @@ export function BalanceSheet({ account, currency, onClose }: Props) {
     if (value === null) {
       setError('');
       field.current!.focus();
+      return;
+    }
+    if (changed) {
+      setError('Este saldo cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.');
       return;
     }
     void save((api) => api.setBalance(account.id, currency, value), onClose);

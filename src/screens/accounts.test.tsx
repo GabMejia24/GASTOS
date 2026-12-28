@@ -563,3 +563,18 @@ describe('balances', () => {
     await closed();
   });
 });
+
+describe('a balance that changed elsewhere', () => {
+  it('is not written over', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Corregir saldo de Cuenta Uno'));
+    await type(user, 'Lo que tienes ahora', '80');
+    await elsewhere(db, 'fin_set_balance', { p_account: 'debit', p_currency: 'DOP', p_amount: '7.00' });
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Este saldo cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.',
+    );
+    expect(field('Lo que tienes ahora')).toHaveValue('80');
+    expect(sent(db, 'fin_set_balance')).toHaveLength(1);
+  });
+});

@@ -166,6 +166,29 @@
   justify-self: start;
 }
 
+/* Correo y Reglas. A section takes the focus when a retry button goes away; it is not a control. */
+.page > section:focus-visible {
+  outline: none;
+}
+
+.mail time {
+  display: block;
+  font-size: 0.9375rem;
+}
+
+.rules .what {
+  flex: 1;
+}
+
+/* The key is long and has no spaces: it wraps anywhere, so it is seen whole. */
+.secret {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+  font-size: 1rem;
+  word-break: break-all;
+  resize: none;
+}
+
 /* A sentence that goes with the control above it. */
 .stack > .hint {
   margin-top: -8px;

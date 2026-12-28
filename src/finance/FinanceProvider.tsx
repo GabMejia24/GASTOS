@@ -44,6 +44,9 @@ type State =
 /** `following` means the month was the current one when chosen, so it moves with the calendar. */
 type Wanted = { month: string; following: boolean };
 
+/** Coming back to the app reads again, but not more often than this. */
+const RETURN_GAP = 30_000;
+
 type Finance = Data & {
   status: 'loading' | 'failed' | 'ready';
   /** The last read failed, so what is shown may be old. */
@@ -67,6 +70,8 @@ type Source = {
   version: number;
   /** The last read of the data failed: it is read again when the network returns. */
   stale: boolean;
+  /** The data is being read because the user came back, which brings these reads too. */
+  returning: () => boolean;
   /** Asks the database, only if it would be as this account. */
   ask: <T>(question: (api: FinanceReader) => Promise<T>) => Promise<T>;
   /** Answers worth showing again while they are read anew, by key. They go with the account. */
@@ -116,6 +121,8 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   /** Nothing was read, or what is shown may be old: worth reading when the network returns. */
   const behind = useRef(false);
   behind.current = state.status === 'failed' || (state.status === 'ready' && state.notice !== '');
+  /** When coming back last read, and whether that read is still on its way. */
+  const returned = useRef({ at: -Infinity, reading: false });
   const leave = useLeave();
 
   // Signing out or changing account takes this down, and with it whatever its sheets showed.
@@ -218,18 +225,34 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
     [api, read, signedIn],
   );
 
+  /** Reads again keeping what is on screen, so nothing blanks and no sheet closes. */
+  const reread = useCallback(() => {
+    const own = { at: Date.now(), reading: true };
+    returned.current = own;
+    void reload().finally(() => (own.reading = false));
+  }, [reload]);
+
+  const returning = useCallback(() => returned.current.reading, []);
+
+  /** A sign that the user is back. What is old is read at once. */
+  const comeBack = useCallback(() => {
+    const { at, reading } = returned.current;
+    // Several signs come together, and one read is enough for them.
+    if (reading || document.visibilityState !== 'visible') return;
+    if (behind.current || Date.now() - at >= RETURN_GAP) reread();
+  }, [reread]);
+
   useEffect(() => {
     alive.current = true;
     void read();
-    const reconnected = () => {
-      if (behind.current) void reload();
-    };
-    window.addEventListener('online', reconnected);
+    // Focus does not bubble, so here it is only that of the window.
+    const signs = ['online', 'focus'];
+    signs.forEach((sign) => window.addEventListener(sign, comeBack));
     return () => {
       alive.current = false;
-      window.removeEventListener('online', reconnected);
+      signs.forEach((sign) => window.removeEventListener(sign, comeBack));
     };
-  }, [read, reload]);
+  }, [read, comeBack]);
 
   // While the app stays in sight, nothing else tells that the day changed.
   useEffect(() => {
@@ -248,7 +271,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
       if (now === seen || document.visibilityState !== 'visible') return;
       seen = now;
       setDay(now);
-      void reload();
+      reread();
     }
     // A device that slept may fire the timer late: the first sign of use looks at the date too.
     const woke = () => {
@@ -258,10 +281,13 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
     };
     const shownAgain = () => {
       if (document.visibilityState !== 'visible') return;
+      const before = seen;
       seen = currentDay();
       setDay(seen);
       arm();
-      void reload();
+      // A new day is read whatever was read before.
+      if (seen !== before) reread();
+      else comeBack();
     };
     arm();
     const signs = ['focus', 'pointerdown', 'keydown'];
@@ -272,7 +298,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
       signs.forEach((sign) => window.removeEventListener(sign, woke, true));
       document.removeEventListener('visibilitychange', shownAgain);
     };
-  }, [reload]);
+  }, [reread, comeBack]);
 
   const value = useMemo(
     () =>
@@ -284,6 +310,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
             notice: state.notice,
             version: state.version,
             ask,
+            returning,
             kept,
             setMonth,
             reload,
@@ -291,7 +318,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
           }
         : null,
     // `day` is not handed out: it is here so that the screens count the days again.
-    [state, day, ask, kept, setMonth, reload, run],
+    [state, day, ask, returning, kept, setMonth, reload, run],
   );
 
   if (value) return <FinanceContext value={value}>{children}</FinanceContext>;

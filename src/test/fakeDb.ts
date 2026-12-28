@@ -29,6 +29,11 @@ export type Seed = {
    * the summary and the balances are what `spent` and `balances` say.
    */
   movements?: Row[];
+  rules?: Row[];
+  /** The row of fin_settings; none means nothing was saved. */
+  settings?: Row;
+  /** What fin_mail_status answers over a mailbox that was never connected. */
+  mail?: Row;
 };
 
 export const CONNECTION_ERROR: DbError = { code: '', message: 'TypeError: Failed to fetch' };
@@ -56,6 +61,10 @@ export function createFakeDb(seed: Seed = {}) {
   });
   const rates = Object.entries(seed.rates ?? {}).map(([month, rate]) => ({ month, rate }));
   tables.fin_rates = rates;
+  tables.fin_rules = [...(seed.rules ?? [])];
+  tables.fin_settings = seed.settings ? [{ ...seed.settings }] : [];
+  const mail: Row = { connected: false, last_read_at: null, last_email_at: null, late: false, silent: false, ...seed.mail };
+  let keys = 0;
   const balances: Row[] = [...(seed.balances ?? [])];
   let ids = 0;
   const movements: Row[] = [...(seed.movements ?? [])];
@@ -312,6 +321,32 @@ export function createFakeDb(seed: Seed = {}) {
 
   const functions: Record<string, (args: Row) => unknown> = {
     fin_start: () => null,
+    fin_mail_status: () => mail,
+    fin_create_ingest_key: () => {
+      mail.connected = true;
+      return `clave-inventada-${++keys}`;
+    },
+    fin_revoke_ingest_key: () => {
+      Object.assign(mail, { connected: false, late: false, silent: false });
+    },
+    fin_save_rule: ({ p_id, p_contains, p_category }) => {
+      const row = { contains: p_contains, category_id: p_category };
+      if (p_id) Object.assign(find('fin_rules', p_id), row);
+      else tables.fin_rules!.push({ id: `rule-${++ids}`, ...row });
+    },
+    fin_delete_rule: ({ p_id }) => {
+      tables.fin_rules = tables.fin_rules!.filter((r) => r.id !== p_id);
+    },
+    fin_save_settings: ({ p_payroll, p_high, p_holder, p_summary }) => {
+      tables.fin_settings = [
+        {
+          payroll_amount: p_payroll === null ? null : Number(p_payroll),
+          high_amount: Number(p_high),
+          holder_name: p_holder,
+          summary_email: p_summary,
+        },
+      ];
+    },
     fin_month_summary: ({ p_month }) => summary(p_month as string),
     fin_category_movements: ({ p_month, p_category }) => categoryMovements(p_month as string, p_category as string | null),
     fin_month_comparison: ({ p_month }) => comparison(p_month as string),

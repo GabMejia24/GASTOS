@@ -8,8 +8,7 @@ import {
   fullDate,
   monthName,
   msToNextDay,
-  timeOf,
-} from '@/finance/months';
+  timeOf, momentOf, timeAgo } from '@/finance/months';
 
 const at = (text: string) => new Date(text);
 
@@ -74,5 +73,25 @@ describe('the date and time of a movement', () => {
     ['2027-01-18T03:59:00+00:00', '11:59 p. m.'],
   ])('shows %s as the time of Santo Domingo', (instant, shown) => {
     expect(timeOf(instant).replaceAll('\u00a0', ' ')).toBe(shown);
+  });
+});
+
+describe('how long ago', () => {
+  const now = new Date('2027-01-20T12:00:00-04:00');
+  it.each([
+    ['2027-01-20T11:59:30-04:00', 'hace un momento'],
+    ['2027-01-20T12:00:30-04:00', 'hace un momento'],
+    ['2027-01-20T11:59:00-04:00', 'hace 1 minuto'],
+    ['2027-01-20T11:01:00-04:00', 'hace 59 minutos'],
+    ['2027-01-20T11:00:00-04:00', 'hace 1 hora'],
+    ['2027-01-19T13:00:00-04:00', 'hace 23 horas'],
+    ['2027-01-19T12:00:00-04:00', 'hace 1 día'],
+    ['2027-01-10T12:00:00-04:00', 'hace 10 días'],
+  ])('%s is %s', (instant, words) => {
+    expect(timeAgo(instant, now)).toBe(words);
+  });
+
+  it('names the day and time of an instant in Santo Domingo', () => {
+    expect(momentOf('2027-01-19T02:30:00+00:00').replace(/\u00a0/g, ' ')).toBe('lunes 18 de enero, 10:30 p. m.');
   });
 });
