@@ -322,12 +322,11 @@ begin
   end if;
 
   -- A notice may name where the money went as where it came from too.
-  if v_kind in ('transfer', 'card_payment')
-     and (v.account_id = v.to_account_id
-          or (v.to_account_id is null and v.ending = v.to_ending
-              -- An ending two banks share: a card does not pay itself.
-              and (v.account_id is null or (v_kind = 'card_payment' and exists (
-                    select 1 from public.fin_accounts x where x.id = v.account_id and x.kind = 'credit'))))) then
+  if v.account_id = v.to_account_id
+     or (v_kind in ('transfer', 'card_payment') and v.to_account_id is null and v.ending = v.to_ending
+         -- An ending two banks share: a card does not pay itself.
+         and (v.account_id is null or (v_kind = 'card_payment' and exists (
+               select 1 from public.fin_accounts x where x.id = v.account_id and x.kind = 'credit')))) then
     v.account_id := null;
     v.ending := null;
   end if;
@@ -344,8 +343,8 @@ end
 $$;
 
 -- One side, origin or destination, of two notices. 'different' is two known
--- accounts; 'unregistered', a disagreement over an ending that is no account;
--- 'missing', a side that one of them does not name.
+-- accounts; 'unregistered', a disagreement over an ending that is no account, and
+-- 'both_unregistered', over two of them; 'missing', a side one does not name.
 create function public.fin_ingest_side(p_account uuid, p_ending text, p_other uuid, p_other_ending text)
 returns text
 language sql immutable
@@ -357,6 +356,7 @@ as $$
     when coalesce(p_account::text, p_ending) is null
       or coalesce(p_other::text, p_other_ending) is null then 'missing'
     when p_ending = p_other_ending then 'equal'
+    when p_account is null and p_other is null then 'both_unregistered'
     else 'unregistered'
   end
 $$;
@@ -364,7 +364,8 @@ $$;
 -- Whether two notices of own movements speak of the same money, as far as their
 -- sides tell: 'same', 'doubtful' (the user has to say) or 'different'. Two banks
 -- tell the two ends of a transfer, so nothing has to be equal; one bank repeating
--- itself has to agree on a side.
+-- itself has to agree on a side, and naming two unregistered endings on one side
+-- speaks of two payments.
 create function public.fin_ingest_compare(
   p_movement public.fin_movements, p_other public.fin_movements, p_same_bank boolean)
 returns text
@@ -373,8 +374,9 @@ set search_path = ''
 as $$
   select case
     when 'different' in (o.side, d.side) then 'different'
-    when 'unregistered' in (o.side, d.side) then
-      case when not p_same_bank and 'equal' in (o.side, d.side) then 'doubtful' else 'different' end
+    when p_same_bank and 'both_unregistered' in (o.side, d.side) then 'different'
+    when o.side like '%unregistered' or d.side like '%unregistered' then
+      case when 'equal' in (o.side, d.side) then 'doubtful' else 'different' end
     -- Together they may not leave and reach the same account.
     when coalesce(p_movement.account_id, p_other.account_id)
        = coalesce(p_movement.to_account_id, p_other.to_account_id) then 'different'
@@ -388,8 +390,8 @@ as $$
 $$;
 
 -- The movements that may be the other notice of this own transfer: told by one
--- notice only, of another bank. A discarded one still takes its other notice,
--- so that it does not come back.
+-- notice only, of another bank. Discarded ones too, so they do not come back:
+-- one that matches takes the notice, a doubtful one holds it.
 create function public.fin_ingest_partners(p_movement public.fin_movements, p_bank text, p_email_id text)
 returns table (id uuid, match text)
 language sql stable
@@ -417,12 +419,13 @@ as $$
      and c.match <> 'different'
      -- A suspected copy, discarded or not, takes no notice from what it copies.
      and not ('duplicate' = any (m.review))
-     and (m.status <> 'discarded' or (m.duplicate_of is null and c.match = 'same'))
+     and (m.status <> 'discarded' or m.duplicate_of is null)
    order by n.received_at, m.id
 $$;
 
 -- The earlier movement this one may be a copy of. The same bank tells two
--- apart by the time between its notices; two banks, only by the day.
+-- apart by the time between its notices; two banks, only by the day. Own money
+-- the user discarded is still seen when its bank repeats it.
 create function public.fin_ingest_duplicate(
   p_movement public.fin_movements, p_bank text, p_email_id text, p_received_at timestamptz)
 returns uuid
@@ -444,7 +447,9 @@ as $$
     ) n on not n.same_email
    where m.user_id = p_movement.user_id
      and m.source = 'email'
-     and m.status <> 'discarded'
+     and (m.status <> 'discarded'
+          or (p_movement.type in ('own', 'savings') and n.same_bank
+              and m.duplicate_of is null and not ('duplicate' = any (m.review))))
      and m.amount = p_movement.amount
      and m.currency = p_movement.currency
      -- A movement already told by this bank is judged by the rule of one bank.
@@ -453,7 +458,7 @@ as $$
            when p_movement.type in ('own', 'savings') then
              m.type in ('own', 'savings')
              and case
-                   when n.same_bank then n.soon and public.fin_ingest_compare(p_movement, m, true) = 'same'
+                   when n.same_bank then n.soon and public.fin_ingest_compare(p_movement, m, true) <> 'different'
                    else m.account_id = p_movement.account_id
                         and abs(m.occurred_on - p_movement.occurred_on) <= 1
                         and public.fin_ingest_compare(p_movement, m, false) <> 'different'
