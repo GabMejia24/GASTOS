@@ -3,6 +3,7 @@ import { useFinance } from '@/finance/FinanceProvider';
 import { ErrorText, SaveButton } from '@/finance/fields';
 import { formatMoney, formatRate } from '@/finance/money';
 import { fullDate, timeOf } from '@/finance/months';
+import { ruleText } from '@/finance/text';
 import type { Account, CategoryMovement, MovementType } from '@/finance/types';
 import { type Answer, useRead } from '@/finance/useRead';
 import { useSave } from '@/finance/useSave';
@@ -86,7 +87,9 @@ export function MovementSheet({ movement, categoryId, movements, current, onMove
     },
     'Este gasto cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.',
   );
-  const had = categories.find((c) => c.id === categoryId);
+  // Archived, so not to be chosen anew, but still what the movement has or what was chosen before
+  // it was archived elsewhere: without it the list would show another one than the one held.
+  const gone = categories.filter((c) => c.archived && (c.id === categoryId || c.id === chosen));
   const active = categories.filter((c) => !c.archived);
 
   function submit(event: FormEvent) {
@@ -148,11 +151,11 @@ export function MovementSheet({ movement, categoryId, movements, current, onMove
                 Sin categoría
               </option>
             )}
-            {had?.archived && (
-              <option value={had.id} disabled>
-                {had.name} (archivada)
+            {gone.map((c) => (
+              <option key={c.id} value={c.id} disabled>
+                {c.name} (archivada)
               </option>
-            )}
+            ))}
             {active.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -172,7 +175,8 @@ export function MovementSheet({ movement, categoryId, movements, current, onMove
               Usar siempre para este comercio
             </label>
             <p id={hint} className="muted hint">
-              Los próximos gastos de este comercio irán a la categoría elegida. Los ya guardados no cambian.
+              Los próximos gastos cuyo comercio contenga «{ruleText(merchant)}» irán a la categoría elegida. Los ya
+              guardados no cambian.
             </p>
           </>
         )}

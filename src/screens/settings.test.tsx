@@ -756,6 +756,21 @@ describe('the rules', () => {
     expect(sent(db, 'fin_save_rule')).toHaveLength(0);
   });
 
+  it('keeps showing the chosen category when it is archived on another device', async () => {
+    const { db, user } = await setup({ rules: RULES });
+    await openList(user);
+    await user.click(within(rules()).getByRole('button', { name: /^BANCO DOS/ }));
+    await user.selectOptions(field('Categoría'), 'food');
+    await db.client.rpc('fin_archive_category', { p_id: 'food', p_archived: true });
+    await returnToApp();
+    const option = await within(dialog()!).findByRole<HTMLOptionElement>('option', { name: 'Comida (archivada)' });
+    expect(option.disabled).toBe(true);
+    expect(field('Categoría')).toHaveValue('food');
+    await user.click(button('Guardar'));
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta categoría está archivada. Elige otra.');
+    expect(sent(db, 'fin_save_rule')).toHaveLength(0);
+  });
+
   it('does not save over a rule that changed while it was edited', async () => {
     const { db, user } = await setup({ rules: RULES });
     await openList(user);

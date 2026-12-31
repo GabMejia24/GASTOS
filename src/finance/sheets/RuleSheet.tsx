@@ -35,8 +35,9 @@ export function RuleSheet({ rule, rules, current, onClose }: Props) {
   /** The deletion was asked about and given up: the focus goes back to where it was asked. */
   const givenUp = useRef(false);
   const { busy, error, setError, save } = useSave();
-  // An archived category is offered only to the rule that already has it.
-  const offered = categories.filter((c) => !c.archived || c.id === rule?.categoryId);
+  // An archived category is shown, not to be chosen, when the rule has it or it was chosen before
+  // it was archived elsewhere: without it the list would show another one than the one held.
+  const offered = categories.filter((c) => !c.archived || c.id === rule?.categoryId || c.id === categoryId);
 
   useEffect(() => {
     if (deleting) warning.current!.focus();
@@ -79,7 +80,7 @@ export function RuleSheet({ rule, rules, current, onClose }: Props) {
           <select ref={choice} value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
             <option value="">Elige una</option>
             {offered.map((c) => (
-              <option key={c.id} value={c.id}>
+              <option key={c.id} value={c.id} disabled={c.archived}>
                 {c.archived ? `${c.name} (archivada)` : c.name}
               </option>
             ))}

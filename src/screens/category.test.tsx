@@ -517,7 +517,7 @@ describe('changing the category of an expense', () => {
     const { db, user } = await openRow();
     expect(always()).not.toBeChecked();
     expect(always()).toHaveAccessibleDescription(
-      'Los próximos gastos de este comercio irán a la categoría elegida. Los ya guardados no cambian.',
+      'Los próximos gastos cuyo comercio contenga «Colmado Uno» irán a la categoría elegida. Los ya guardados no cambian.',
     );
     await user.click(always()!);
     await user.click(button('Cerrar'));
@@ -532,6 +532,28 @@ describe('changing the category of an expense', () => {
     expect((await db.client.from('fin_rules').select('contains, category_id')).data).toEqual([
       { contains: 'Colmado Uno', category_id: 'ride' },
     ]);
+  });
+
+  it('names the text of the rule as it is stored: without outer spaces, up to 60 characters', async () => {
+    const stored = `Comercio ${'x'.repeat(50)}`;
+    await openRow({ movements: [row('a', { merchant: ` \u00a0${stored} y lo que sobra` })] }, { merchant: 'Comercio' });
+    expect(stored).toHaveLength(59);
+    // The sixtieth is the space, which is not kept at the end.
+    expect(always()!.getAttribute('aria-describedby')).toBeTruthy();
+    expect(document.getElementById(always()!.getAttribute('aria-describedby')!)!.textContent).toContain(`«${stored}»`);
+  });
+
+  it('keeps showing the chosen category when it is archived on another device', async () => {
+    const { db, user } = await openRow();
+    await user.selectOptions(choice(), 'ride');
+    await db.client.rpc('fin_archive_category', { p_id: 'ride', p_archived: true });
+    await act(async () => void seenAgain());
+    await waitFor(() => expect(options().map((o) => o.textContent)).toContain('Transporte (archivada)'));
+    expect(choice()).toHaveValue('ride');
+    expect(within(choice()).getByRole<HTMLOptionElement>('option', { name: 'Transporte (archivada)' }).disabled).toBe(true);
+    await user.click(save());
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta categoría está archivada. Elige otra.');
+    expect(saves(db)).toHaveLength(0);
   });
 
   it('has no switch without a merchant', async () => {
