@@ -190,6 +190,20 @@ $$;
 -- Security invoker: they only run inside fin_ingest. Hence the explicit user.
 -- ---------------------------------------------------------------------------
 
+-- Whether the bank of an account, typed by hand, is the one of a notice, which
+-- the script names one way: without "Banco" in front nor spaces, the account's
+-- name starts with the notice's. An empty one is no bank. Only for an account
+-- against a notice: two notices are compared by their names as they come.
+create function public.fin_ingest_same_bank(p_account_bank text, p_notice_bank text)
+returns boolean
+language sql immutable strict
+set search_path = ''
+as $$
+  select n.key <> '' and starts_with(a.key, n.key)
+    from (select replace(regexp_replace(public.fin_normalize(p_account_bank), '^BANCO (DE )?', ''), ' ', '') as key) a,
+         (select replace(regexp_replace(public.fin_normalize(p_notice_bank), '^BANCO (DE )?', ''), ' ', '') as key) n
+$$;
+
 -- The only active account with this ending, of this bank when one is given; how
 -- many there are comes too, so that two are not taken for none.
 create function public.fin_ingest_match(p_user uuid, p_bank text, p_ending text, out account_id uuid, out found int)
@@ -202,19 +216,18 @@ as $$
    where a.user_id = p_user
      and a.archived_at is null
      and e.ending = p_ending
-     and (p_bank is null or public.fin_normalize(a.bank) = public.fin_normalize(p_bank))
+     and (p_bank is null or public.fin_ingest_same_bank(a.bank, p_bank))
 $$;
 
--- The account a notice speaks of: of its bank. PayPal names the card of another
--- one, so for it alone, when it has none with the ending, of any. Null when
--- unknown.
-create function public.fin_ingest_account(p_user uuid, p_bank text, p_ending text)
+-- The account a notice speaks of: of its bank. With p_any, when that bank has
+-- none with the ending, of any: the card of another one that PayPal names, and
+-- the account of another one that paid a card. Null when unknown.
+create function public.fin_ingest_account(p_user uuid, p_bank text, p_ending text, p_any boolean)
 returns uuid
 language sql stable
 set search_path = ''
 as $$
-  select case when own.found = 0 and public.fin_normalize(p_bank) = public.fin_normalize('PayPal')
-              then anywhere.account_id else own.account_id end
+  select case when own.found = 0 and p_any then anywhere.account_id else own.account_id end
     from public.fin_ingest_match(p_user, p_bank, p_ending) own,
          public.fin_ingest_match(p_user, null, p_ending) anywhere
 $$;
@@ -253,7 +266,7 @@ begin
   v.currency := p_notice ->> 'currency';
   v.ending := p_notice ->> 'ending';
   v.to_ending := p_notice ->> 'to_ending';
-  v.account_id := public.fin_ingest_account(p_user, p_bank, v.ending);
+  v.account_id := public.fin_ingest_account(p_user, p_bank, v.ending, v_paypal or v_kind = 'card_payment');
   v.own_percent := 100;
   v.status := 'counted';
   v.source := 'email';
@@ -880,8 +893,9 @@ revoke all on function
   public.fin_ingest_text(jsonb, text, int),
   public.fin_ingest_envelope(jsonb),
   public.fin_ingest_notice(jsonb, timestamptz),
+  public.fin_ingest_same_bank(text, text),
   public.fin_ingest_match(uuid, text, text),
-  public.fin_ingest_account(uuid, text, text),
+  public.fin_ingest_account(uuid, text, text, boolean),
   public.fin_ingest_build(uuid, text, timestamptz, jsonb),
   public.fin_ingest_side(uuid, text, uuid, text),
   public.fin_ingest_compare(public.fin_movements, public.fin_movements, boolean),

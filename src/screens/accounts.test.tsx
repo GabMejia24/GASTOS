@@ -244,6 +244,33 @@ describe('the account form', () => {
     expect(saved(db)).toHaveLength(0);
   });
 
+  const NOT_READ = 'Los avisos de este banco no se leen del correo. La app lee los de Popular, Banesco y Santa Cruz.';
+
+  it.each(['Banco Popular', 'popular', 'Banco Santa Cruz', 'SANTACRUZ', 'Banesco'])(
+    'says nothing about reading the notices of %j',
+    async (bank) => {
+      const { user } = await setup();
+      await user.click(button('Añadir cuenta'));
+      await type(user, 'Banco', bank);
+      await type(user, 'Terminaciones', '1234');
+      expect(screen.queryByText(NOT_READ)).not.toBeInTheDocument();
+    },
+  );
+
+  it('says quietly that the notices of another bank are not read, and saves all the same', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Añadir cuenta'));
+    await type(user, 'Nombre', 'Otra');
+    await type(user, 'Banco', 'Banco Ejemplo');
+    // Without endings no notice could name it anyway.
+    expect(screen.queryByText(NOT_READ)).not.toBeInTheDocument();
+    await type(user, 'Terminaciones', '1234');
+    expect(screen.getByText(NOT_READ)).not.toHaveAttribute('role');
+    await user.click(button('Guardar'));
+    await closed();
+    expect(saved(db)).toHaveLength(1);
+  });
+
   it('asks for a name, and for limits it can read', async () => {
     const { db, user } = await setup();
     await user.click(button('Añadir cuenta'));

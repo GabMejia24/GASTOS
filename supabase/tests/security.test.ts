@@ -307,6 +307,14 @@ describe('every function', () => {
         `proname like 'fin\\_ingest%' and has_function_privilege('service_role', oid, 'execute')`,
       ),
     ).toEqual(['fin_ingest']);
+    // The comparison of bank names runs only inside the entry.
+    expect(
+      await functionNames(
+        untouched,
+        `proname = 'fin_ingest_same_bank' and not has_function_privilege('authenticated', oid, 'execute')
+         and not has_function_privilege('anon', oid, 'execute')`,
+      ),
+    ).toEqual(['fin_ingest_same_bank']);
     expect(
       await functionNames(untouched, `proname in ('fin_movement_reviews', 'fin_set_movement_category')
         and has_function_privilege('service_role', oid, 'execute')`),

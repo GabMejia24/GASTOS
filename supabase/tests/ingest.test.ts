@@ -1353,24 +1353,111 @@ describe('a PayPal notice', () => {
   });
 });
 
-/** Only PayPal names the card of another bank. */
+/** The bank of a card names the account that paid it, and PayPal the card: both of other banks. */
 describe('an ending of another bank', () => {
-  it.each(['purchase', 'refund'])('leaves the account of a %s unknown, and counts it', async (kind) => {
+  const balances = async (db: PGlite) =>
+    (await run<{ v: { account_id: string; balance: number }[] }>(db, a, 'select public.fin_account_balances() as v'))
+      .rows[0]!.v;
+
+  it.each(['purchase', 'refund', 'transfer', 'withdrawal', 'income'])(
+    'leaves the origin of a %s unknown, and moves nothing of it',
+    async (kind) => {
+      const { db, data } = context();
+      await insert(db, 'fin_balances', {
+        user_id: USER_A,
+        account_id: data.debit2,
+        currency: 'DOP',
+        amount: 1000,
+        noted_at: '2027-01-01T00:00:00-04:00',
+      });
+      expect(await one(db, { kind, ending: '5555' })).toMatchObject({ account_id: null, ending: '5555' });
+      expect(await balances(db)).toEqual([expect.objectContaining({ account_id: data.debit2, balance: 1000 })]);
+    },
+  );
+
+  it.each(['purchase', 'refund'])('counts that %s all the same, with its reason', async (kind) => {
     const { db } = context();
     expect(await one(db, { kind, ending: '0014' })).toMatchObject({
-      account_id: null,
-      ending: '0014',
       status: 'counted',
       review: expect.arrayContaining(['unknown_ending']),
     });
   });
 
-  it('is not the origin of a transfer either, whose destination may be of any bank', async () => {
+  it('may be the destination of a transfer', async () => {
     const { db, data } = context();
-    expect(await one(db, { kind: 'transfer', ending: '5555', to_ending: '0014' })).toMatchObject({
-      account_id: null,
+    expect(await one(db, { kind: 'transfer', ending: '4444', to_ending: '0014' })).toMatchObject({
+      account_id: data.debit,
       to_account_id: data.card2,
     });
+  });
+
+  const paid = { kind: 'card_payment', bank: 'Banco Dos', ending: '4444', to_ending: '0014', merchant: 'Abono' };
+
+  it('is the origin of a card payment', async () => {
+    const { db, data } = context();
+    expect(await one(db, paid)).toMatchObject({ account_id: data.debit, to_account_id: data.card2, review: [] });
+  });
+
+  it('is not the origin of a card payment when two other banks share it', async () => {
+    const { db, data } = context();
+    await insert(db, 'fin_account_endings', { user_id: USER_A, account_id: data.savings, ending: '7000' });
+    await insert(db, 'fin_account_endings', { user_id: USER_A, account_id: data.cash, ending: '7000' });
+    expect(await one(db, { ...paid, ending: '7000' })).toMatchObject({ account_id: null });
+  });
+});
+
+/** The bank of an account is typed by hand; the script names it one way. */
+describe('the bank of an account, as written', () => {
+  const owed = async (db: PGlite, account: string) =>
+    (
+      await run<{ v: { account_id: string; balance: number }[] }>(db, a, 'select public.fin_account_balances() as v')
+    ).rows[0]!.v.find((row) => row.account_id === account)!.balance;
+
+  /** A card of this bank with an ending that no other has, and its purchase told by the script. */
+  async function bought(db: PGlite, written: string, told: string) {
+    const card = await insert(db, 'fin_accounts', { user_id: USER_A, name: 'Otra', bank: written, kind: 'credit' });
+    await insert(db, 'fin_account_endings', { user_id: USER_A, account_id: card, ending: '6060' });
+    await insert(db, 'fin_balances', {
+      user_id: USER_A,
+      account_id: card,
+      currency: 'DOP',
+      amount: 1000,
+      noted_at: '2027-01-01T00:00:00-04:00',
+    });
+    const movement = await one(db, { bank: told, ending: '6060' });
+    return { movement, card, balance: await owed(db, card) };
+  }
+
+  it.each([
+    ['Banco Popular', 'Popular'],
+    ['Popular', 'Popular'],
+    ['banco  popular dominicano', 'Popular'],
+    ['Banco de Popular', 'Popular'],
+    ['Banco Santa Cruz', 'Santacruz'],
+    ['Santa Cruz', 'Santacruz'],
+    ['SANTACRUZ', 'Santacruz'],
+    ['Banesco', 'Banesco'],
+    ['Banco Banésco', 'Banesco'],
+  ])('%j is the bank %s', async (written, told) => {
+    const { db } = context();
+    const { movement, card, balance } = await bought(db, written, told);
+    expect(movement).toMatchObject({ account_id: card, review: [] });
+    expect(balance).toBe(1100);
+  });
+
+  it.each([
+    ['Banco Popular', 'Banesco'],
+    ['Banesco', 'Popular'],
+    ['Otro Popular', 'Popular'],
+    ['', 'Popular'],
+    ['Banco', 'Popular'],
+    ['Popular', ''],
+  ])('%j is not the bank %j', async (written, told) => {
+    const { db } = context();
+    const { movement, balance } = await bought(db, written, told);
+    // An empty bank of a notice cannot be used, so it makes no movement at all.
+    expect(movement?.account_id ?? null).toBeNull();
+    expect(balance).toBe(1000);
   });
 });
 
@@ -1544,8 +1631,7 @@ describe('one payment told by several notices', () => {
     await everyOrder([pay, receipt], (order) =>
       order[0] === pay
         ? { movements: ['held unknown_destination', HELD], balances: {} }
-        : // The receiving bank cannot name an account of another one as origin.
-          { movements: ['counted', 'held unknown_destination duplicate'], balances: { card2: 900 } },
+        : { movements: ['counted', 'held unknown_destination duplicate'], balances: { debit: 900, card2: 900 } },
     );
   });
 
@@ -1689,7 +1775,7 @@ describe('one payment told by several notices', () => {
   });
 
   it('keeps two payments of one bank to two unregistered cards from one account', async () => {
-    const paid = (time: string, to_ending: string) => payment(time, { bank: 'Banco Uno', ending: '4444', to_ending });
+    const paid = (time: string, to_ending: string) => payment(time, { ending: '4444', to_ending });
     await everyOrder([paid('10:00', '8888'), paid('10:01', '7777')], () => ({
       movements: ['counted unknown_ending', 'counted unknown_ending'],
       balances: { debit: 800 },
@@ -1705,10 +1791,20 @@ describe('one payment told by several notices', () => {
   ])('never takes a withdrawal and a payment for one: %s', async (_name, over) => {
     await everyOrder([withdrawal('10:00'), payment('10:05', { ...over, ending: '4444' })], () => ({
       movements: ['counted', over.to_ending ? 'counted unknown_ending' : 'counted'],
-      // Only the bank of the account can name it as origin.
-      balances: { debit: over.bank ? 800 : 900, cash: 1100 },
+      balances: { debit: 800, cash: 1100 },
     }));
   });
+
+  it('takes once from the origin a payment of a card of another bank, told by that bank alone', async () => {
+    await everyOrder([payment('10:00', { ending: '4444' })], () => once);
+  });
+
+  it.each(['card_payment', 'transfer'])(
+    'takes it once too when the bank of the origin tells its own %s of it',
+    async (kind) => {
+      await everyOrder([payment('10:00', { ending: '4444' }), transfer('10:05', { kind })], () => once);
+    },
+  );
 
   it('holds the second notice of a withdrawal', async () => {
     await everyOrder([withdrawal('10:00'), withdrawal('10:01')], () => ({

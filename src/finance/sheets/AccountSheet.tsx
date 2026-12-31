@@ -4,6 +4,7 @@ import { AmountField, DayField, ErrorText, Options, SaveButton, TextField } from
 import { KINDS, kindOf } from '@/finance/kinds';
 import { AMOUNT_PROBLEM, amountText, formatMoney, parseAmount } from '@/finance/money';
 import type { Account, AccountInput, AccountKind, Currency } from '@/finance/types';
+import { readByMail } from '@/finance/text';
 import { UNCHECKED, useUnchanged } from '@/finance/useUnchanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
@@ -44,6 +45,7 @@ export function AccountSheet({ account, onClose }: Props) {
   const unsaved = useId();
   const { busy, error, setError, save } = useSave();
 
+  const unread = endings.trim() !== '' && !readByMail(bank);
   const card = kind === 'credit';
   const dollars = card && hasUsdLine;
   const usdBalance = balances.find((b) => b.accountId === account?.id && b.currency === 'USD')?.balance ?? 0;
@@ -158,6 +160,11 @@ export function AccountSheet({ account, onClose }: Props) {
           problem={problemOf('endings')}
           ref={endingsField}
         />
+        {unread && (
+          <p className="muted hint">
+            Los avisos de este banco no se leen del correo. La app lee los de Popular, Banesco y Santa Cruz.
+          </p>
+        )}
         {card && (
           <>
             <label className="check">
