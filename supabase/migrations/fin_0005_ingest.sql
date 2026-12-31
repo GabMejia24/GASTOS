@@ -334,6 +334,12 @@ begin
      or (v_kind = 'card_payment' and v.to_ending is not null and v.to_account_id is null) then
     v.review := v.review || 'unknown_ending'::text;
   end if;
+  -- Anyone can make PayPal send a genuine email with words of their own: a
+  -- purchase or a refund it tells counts only when it names a known account.
+  if v_kind in ('purchase', 'refund') and v.account_id is null
+     and public.fin_normalize(p_bank) = public.fin_normalize('PayPal') then
+    v.status := 'held';
+  end if;
   -- Without a rate the pesos are null, and nothing is said.
   if v.type = 'expense' and public.fin_movement_pesos(v) >= v_settings.high_amount then
     v.review := v.review || 'high_amount'::text;

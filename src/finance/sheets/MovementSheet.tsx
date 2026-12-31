@@ -60,6 +60,13 @@ type Props = {
   onClose: () => void;
 };
 
+/** A reason in words. One held for its account alone says so: a repeat is held whatever its account. */
+function reasonText(reason: string, held: boolean, all: string[]) {
+  const text = REASONS[reason] ?? 'Conviene revisarlo.';
+  if (reason !== 'unknown_ending' || !held || all.includes('duplicate')) return text;
+  return `${text.slice(0, -1)}, así que no se cuenta.`;
+}
+
 /** Everything known of one movement. Only its category can be changed. */
 export function MovementSheet({ movement, categoryId, movements, current, onMoved, onClose }: Props) {
   const { accounts, categories, month: onScreen } = useFinance();
@@ -132,7 +139,7 @@ export function MovementSheet({ movement, categoryId, movements, current, onMove
         {reasons.length > 0 && (
           <Detail term="Para revisar">
             {reasons.map((reason) => (
-              <span key={reason}>{REASONS[reason] ?? 'Conviene revisarlo.'}</span>
+              <span key={reason}>{reasonText(reason, movement.held, reasons)}</span>
             ))}
           </Detail>
         )}
