@@ -86,6 +86,11 @@ function setup({ db = createFakeDb(seed()), signedIn = vi.fn(async () => true), 
 
 const ready = () => screen.findByLabelText('Presupuesto');
 const becomeVisible = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+/** Seen again long enough after the last read for that to read anew. */
+const returnLater = () => {
+  vi.setSystemTime(Date.now() + 30_000);
+  return becomeVisible();
+};
 const offline = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
 const backOnline = () => act(async () => void window.dispatchEvent(new Event('online')));
 
@@ -295,7 +300,7 @@ describe('saving', () => {
     act(() => void (saved = finance.run((api) => api.setBudget('food', finance.month, '500'))));
     await waitFor(() => expect(held.waiting()).toBe(1));
     db.fail('fin_month_summary');
-    await becomeVisible();
+    await returnLater();
     await act(async () => held.stop());
     expect(await saved).toEqual({ ok: true });
     expect(screen.getByRole('alert')).toHaveTextContent(SAVED_NOT_REFRESHED);
@@ -355,7 +360,7 @@ describe('changing the month', () => {
     await ready();
     const held = db.hold('fin_month_summary');
     act(() => void finance.setMonth('2026-12-01'));
-    await becomeVisible();
+    await returnLater();
     act(() => void finance.run((api) => api.setRate('2027-01-01', '60')));
     await waitFor(() => expect(held.waiting()).toBe(3));
     await act(async () => held.stop());
@@ -368,7 +373,7 @@ describe('coming back to the app', () => {
     const { db } = setup();
     await ready();
     const before = db.calls.length;
-    await becomeVisible();
+    await returnLater();
     expect(db.names(before)).toEqual(READS);
   });
 
@@ -377,7 +382,7 @@ describe('coming back to the app', () => {
     await ready();
     const before = db.calls.length;
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    await becomeVisible();
+    await returnLater();
     expect(db.names(before)).toEqual([]);
   });
 
@@ -385,7 +390,7 @@ describe('coming back to the app', () => {
     const { db, user } = setup();
     await ready();
     db.fail('fin_categories');
-    await becomeVisible();
+    await returnLater();
     expect(screen.getByRole('alert')).toHaveTextContent(REFRESH_FAILED);
     expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
     expect(finance.stale).toBe(true);
@@ -461,12 +466,14 @@ describe('the day changing while the app stays in sight', () => {
     ['the window gets the focus', () => window.dispatchEvent(new Event('focus'))],
     ['the screen is touched', () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))],
     ['a key is pressed', () => document.body.dispatchEvent(new Event('keydown', { bubbles: true }))],
-  ])('notices a day that passed during sleep when %s', async (_, wake) => {
+  ])('notices a day that passed during sleep when %s', async (how, wake) => {
     const { db, before } = await lastSecond();
+    // Long enough since the first read, and still the same day.
+    await tick(31_000);
     await act(async () => void wake());
-    // A focus is also a return to the app, which reads by itself.
-    const returns = db.calls.length - before;
-    expect([0, READS.length]).toContain(returns);
+    // Only a focus is also a return to the app, which reads by itself.
+    const returns = how === 'the window gets the focus' ? READS.length : 0;
+    expect(db.calls.length - before).toBe(returns);
     vi.setSystemTime(new Date('2027-02-03T09:00:00-04:00'));
     await act(async () => void wake());
     expect(db.names(before + returns)).toEqual(READS);
@@ -495,14 +502,35 @@ describe('coming back to the app', () => {
     const { db } = setup();
     await ready();
     const before = db.calls.length;
+    later(30_000);
     await comes();
     expect(db.names(before)).toEqual(READS);
+  });
+
+  it.each(ways)('counts the first load: nothing is read at once when %s', async (_, comes) => {
+    const { db } = setup();
+    await ready();
+    const before = db.calls.length;
+    later(29_000);
+    await comes();
+    expect(db.names(before)).toEqual([]);
+  });
+
+  it('counts the read of a month too', async () => {
+    const { db } = setup();
+    await ready();
+    later(30_000);
+    await act(() => finance.setMonth('2026-12-01'));
+    const before = db.calls.length;
+    await becomeVisible();
+    expect(db.names(before)).toEqual([]);
   });
 
   it('reads at most once every 30 seconds', async () => {
     const { db } = setup();
     await ready();
     const before = db.calls.length;
+    later(30_000);
     for (const [, comes] of ways) await comes();
     later(29_000);
     await becomeVisible();
@@ -523,6 +551,7 @@ describe('coming back to the app', () => {
   it('keeps what is on screen and what was typed while it reads', async () => {
     const { db, user } = setup();
     await user.type(await ready(), '12');
+    later(30_000);
     const held = db.hold('fin_month_summary');
     await becomeVisible();
     expect(screen.getByText('2027-01-01: 100 de 0')).toBeInTheDocument();
@@ -547,7 +576,7 @@ describe('the connection coming back', () => {
     const { db } = setup();
     await ready();
     db.fail('fin_categories');
-    await becomeVisible();
+    await returnLater();
     expect(screen.getByRole('alert')).toHaveTextContent(REFRESH_FAILED);
     await backOnline();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();

@@ -222,7 +222,12 @@ it('keeps the key, the settings and the rules of the mail', async () => {
   await api.revokeIngestKey();
   expect((await api.mailStatus()).connected).toBe(false);
 
-  await api.saveSettings({ payrollAmount: '45000.00', highAmount: '7500.50', holderName: 'Persona Inventada', summaryEmail: false });
+  await api.saveSettings({
+    payrollAmount: '45000.00',
+    highAmount: '7500.50',
+    holderName: 'Persona Inventada',
+    summaryEmail: false,
+  });
   expect(await api.mailSettings()).toEqual({
     payrollAmount: 45000,
     highAmount: 7500.5,

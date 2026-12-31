@@ -176,6 +176,31 @@
   font-size: 0.9375rem;
 }
 
+/* "Actualizando…" sits at the end of the heading's line. */
+.page > section {
+  position: relative;
+}
+
+.page > section > .updating {
+  top: 4px;
+  right: 4px;
+}
+
+/* Held while a save is read: they keep the focus, so they only look disabled. */
+.page > section button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.page > section button[aria-disabled='true']:active {
+  transform: none;
+}
+
+/* It takes no room until there is something to say. */
+.found:empty {
+  position: absolute;
+}
+
 .rules .what {
   flex: 1;
 }

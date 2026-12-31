@@ -4,7 +4,7 @@ import { AmountField, ErrorText, SaveButton } from '@/finance/fields';
 import { AMOUNT_PROBLEM, amountText, parseAmount } from '@/finance/money';
 import { monthName } from '@/finance/months';
 import type { CategoryMonth } from '@/finance/types';
-import { useChanged } from '@/finance/useChanged';
+import { useUnchanged } from '@/finance/useUnchanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
@@ -20,10 +20,14 @@ export function BudgetSheet({ category, month, onClose }: Props) {
   const [problem, setProblem] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
-  const { summary } = useFinance();
-  // Only the month on screen is read: from another one nothing can be told.
-  const changed = useChanged(
-    summary.month === month ? (summary.categories.find((c) => c.id === category.id)?.budget ?? 0) : undefined,
+  const finance = useFinance();
+  const unchanged = useUnchanged(
+    finance,
+    finance.current,
+    // Only the month on screen is read: from another one nothing can be told.
+    ({ summary }) =>
+      summary.month === month ? (summary.categories.find((c) => c.id === category.id)?.budget ?? 0) : undefined,
+    'Este presupuesto cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.',
   );
 
   function submit(event: FormEvent) {
@@ -36,11 +40,7 @@ export function BudgetSheet({ category, month, onClose }: Props) {
       field.current!.focus();
       return;
     }
-    if (changed) {
-      setError('Este presupuesto cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.');
-      return;
-    }
-    void save((api) => api.setBudget(category.id, month, value), onClose);
+    void save((api) => api.setBudget(category.id, month, value), onClose, unchanged);
   }
 
   return (

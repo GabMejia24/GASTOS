@@ -27,7 +27,12 @@ const server = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch;
 
 const after = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-const becomeVisible = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+/** Long enough after the last read for coming back to read anew. */
+const becomeVisible = () =>
+  act(async () => {
+    vi.setSystemTime(Date.now() + 30_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
 
 function setup() {
   const session = {

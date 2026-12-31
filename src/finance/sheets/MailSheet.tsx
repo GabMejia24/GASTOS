@@ -2,20 +2,22 @@ import { type FormEvent, useRef, useState } from 'react';
 import { AmountField, ErrorText, SaveButton, TextField } from '@/finance/fields';
 import { AMOUNT_PROBLEM, amountText, parseAmount } from '@/finance/money';
 import type { MailSettings } from '@/finance/types';
-import { useChanged } from '@/finance/useChanged';
+import type { Answer } from '@/finance/useRead';
+import { useUnchanged } from '@/finance/useUnchanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
 type Props = {
-  /** What the form starts with; `live` is the settings as last read. */
+  /** What the form starts with. */
   settings: MailSettings;
-  live: MailSettings;
+  /** The settings as they are now. */
+  current: () => Promise<Answer<MailSettings> | null>;
   onClose: () => void;
 };
 
 type Field = 'payroll' | 'high';
 
-export function MailSheet({ settings, live, onClose }: Props) {
+export function MailSheet({ settings, current, onClose }: Props) {
   const [payroll, setPayroll] = useState(() =>
     settings.payrollAmount === null ? '' : amountText(settings.payrollAmount),
   );
@@ -25,7 +27,12 @@ export function MailSheet({ settings, live, onClose }: Props) {
   const [problem, setProblem] = useState<{ field: Field; message: string } | null>(null);
   const payrollField = useRef<HTMLInputElement>(null);
   const highField = useRef<HTMLInputElement>(null);
-  const changed = useChanged(live);
+  const unchanged = useUnchanged(
+    settings,
+    current,
+    (found) => found,
+    'Estos ajustes cambiaron mientras los editabas. Ciérralos y ábrelos de nuevo.',
+  );
   const { busy, error, setError, save } = useSave();
   const problemOf = (field: Field) => (problem?.field === field ? problem.message : '');
 
@@ -46,13 +53,10 @@ export function MailSheet({ settings, live, onClose }: Props) {
     if (payroll.trim() && payrollAmount === null) return;
     const highAmount = read('high', high);
     if (highAmount === null) return;
-    if (changed) {
-      setError('Estos ajustes cambiaron mientras los editabas. Ciérralos y ábrelos de nuevo.');
-      return;
-    }
     void save(
       (api) => api.saveSettings({ payrollAmount, highAmount, holderName: holder, summaryEmail: summary }),
       onClose,
+      unchanged,
     );
   }
 
@@ -83,7 +87,7 @@ export function MailSheet({ settings, live, onClose }: Props) {
           <input type="checkbox" checked={summary} onChange={(event) => setSummary(event.target.checked)} />
           Enviarme el resumen diario por correo
         </label>
-        <p className="muted hint">Un correo al día con los gastos que entraron.</p>
+        <p className="muted hint">Como mucho una vez al día, y solo si hay avisos nuevos: dice cuántos quedan por revisar.</p>
         <ErrorText>{error}</ErrorText>
         <SaveButton busy={busy}>Guardar</SaveButton>
       </form>

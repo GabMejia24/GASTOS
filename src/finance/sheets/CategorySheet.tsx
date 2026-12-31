@@ -3,7 +3,7 @@ import { useFinance } from '@/finance/FinanceProvider';
 import { ErrorText, SaveButton, TextField } from '@/finance/fields';
 import { currentMonth, monthName } from '@/finance/months';
 import type { Category } from '@/finance/types';
-import { useChanged } from '@/finance/useChanged';
+import { useUnchanged } from '@/finance/useUnchanged';
 import { useSave } from '@/finance/useSave';
 import { IconPicker } from '@/ui/IconPicker';
 import { iconName } from '@/ui/iconName';
@@ -12,7 +12,7 @@ import { Sheet } from '@/ui/Sheet';
 type Props = { category?: Category; onClose: () => void };
 
 export function CategorySheet({ category, onClose }: Props) {
-  const { categories } = useFinance();
+  const finance = useFinance();
   const [name, setName] = useState(category?.name ?? '');
   // The stored text, so an icon this version does not know is kept unless another is picked.
   const [icon, setIcon] = useState(category?.icon ?? 'estrella');
@@ -20,7 +20,12 @@ export function CategorySheet({ category, onClose }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
   const unsaved = useId();
-  const changed = useChanged(categories.find((c) => c.id === category?.id) ?? null);
+  const unchanged = useUnchanged(
+    finance,
+    finance.current,
+    (data) => data.categories.find((c) => c.id === category?.id) ?? null,
+    'Esta categoría cambió mientras la editabas. Ciérrala y ábrela de nuevo.',
+  );
   // Archiving closes the sheet, so it waits until nothing typed would be lost.
   const edited = category !== undefined && (name !== category.name || icon !== category.icon);
 
@@ -33,11 +38,8 @@ export function CategorySheet({ category, onClose }: Props) {
       field.current!.focus();
       return;
     }
-    if (changed) {
-      setError('Esta categoría cambió mientras la editabas. Ciérrala y ábrela de nuevo.');
-      return;
-    }
-    void save((api) => api.saveCategory({ id: category?.id ?? null, name, icon }), onClose);
+    // A new one has nothing to write over.
+    void save((api) => api.saveCategory({ id: category?.id ?? null, name, icon }), onClose, category && unchanged);
   }
 
   return (

@@ -3,7 +3,7 @@ import { useFinance } from '@/finance/FinanceProvider';
 import { AmountField, ErrorText, SaveButton } from '@/finance/fields';
 import { AMOUNT_PROBLEM, amountText, parseAmount } from '@/finance/money';
 import type { Account, Currency } from '@/finance/types';
-import { useChanged } from '@/finance/useChanged';
+import { useUnchanged } from '@/finance/useUnchanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
@@ -14,7 +14,8 @@ const AFTER_SYMBOL_MINUS = /^(\s*(?:RD|US)\$\s*)[-−]/;
 
 /** A new balance as of now, for one currency of an account. */
 export function BalanceSheet({ account, currency, onClose }: Props) {
-  const { balances } = useFinance();
+  const finance = useFinance();
+  const { balances } = finance;
   // The one shown when the sheet opened; empty if none was ever written.
   const [amount, setAmount] = useState(() => {
     const found = balances.find((b) => b.accountId === account.id && b.currency === currency);
@@ -25,7 +26,12 @@ export function BalanceSheet({ account, currency, onClose }: Props) {
   const [announced, setAnnounced] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
-  const changed = useChanged(balances.find((b) => b.accountId === account.id && b.currency === currency) ?? null);
+  const unchanged = useUnchanged(
+    finance,
+    finance.current,
+    (data) => data.balances.find((b) => b.accountId === account.id && b.currency === currency) ?? null,
+    'Este saldo cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.',
+  );
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -36,11 +42,7 @@ export function BalanceSheet({ account, currency, onClose }: Props) {
       field.current!.focus();
       return;
     }
-    if (changed) {
-      setError('Este saldo cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.');
-      return;
-    }
-    void save((api) => api.setBalance(account.id, currency, value), onClose);
+    void save((api) => api.setBalance(account.id, currency, value), onClose, unchanged);
   }
 
   function type(typed: string) {

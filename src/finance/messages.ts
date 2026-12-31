@@ -15,7 +15,7 @@ export const SETTINGS_FAILED = 'No se pudieron cargar los ajustes del correo.';
 export const SETTINGS_STALE = 'Los ajustes del correo pueden estar desactualizados.';
 export const RULES_FAILED = 'No se pudieron cargar las reglas.';
 export const RULES_STALE = 'Esta lista de reglas puede estar desactualizada.';
-const UNKNOWN_OUTCOME = 'No sabemos si se guardó. Revisa la pantalla antes de repetirlo.';
+export const UNKNOWN_OUTCOME = 'No sabemos si se guardó. Revisa la pantalla antes de repetirlo.';
 const REFUSED = 'No se pudo guardar. Inténtalo de nuevo en un momento.';
 
 const MESSAGES: Record<string, string> = {

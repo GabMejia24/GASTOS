@@ -4,7 +4,7 @@ import { AmountField, ErrorText, SaveButton } from '@/finance/fields';
 import { parseRate, rateText } from '@/finance/money';
 import { currentMonth, monthName } from '@/finance/months';
 import { rateReach } from '@/finance/rateReach';
-import { useChanged } from '@/finance/useChanged';
+import { useUnchanged } from '@/finance/useUnchanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
@@ -17,7 +17,8 @@ type Props = {
 };
 
 export function RateSheet({ month, onClose }: Props) {
-  const { summary, firstRateMonth, nextRateMonth } = useFinance();
+  const finance = useFinance();
+  const { summary, firstRateMonth, nextRateMonth } = finance;
   /** The calendar month the user has read the sentence in: what a change reaches depends on it. */
   const [readIn, setReadIn] = useState(() => currentMonth());
   // The text starts with the rate of this month, which is the one on screen when the sheet opens.
@@ -25,8 +26,13 @@ export function RateSheet({ month, onClose }: Props) {
   const [problem, setProblem] = useState('');
   const field = useRef<HTMLInputElement>(null);
   const { busy, error, setError, save } = useSave();
-  // Only the month on screen is read: from another one nothing can be told.
-  const changed = useChanged(summary.month === month ? summary.usdRate : undefined);
+  const unchanged = useUnchanged(
+    finance,
+    finance.current,
+    // Only the month on screen is read: from another one nothing can be told.
+    (data) => (data.summary.month === month ? data.summary.usdRate : undefined),
+    'Esta tasa cambió mientras la editabas. Ciérrala y ábrela de nuevo.',
+  );
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -43,11 +49,7 @@ export function RateSheet({ month, onClose }: Props) {
       setError(MONTH_CHANGED);
       return;
     }
-    if (changed) {
-      setError('Esta tasa cambió mientras la editabas. Ciérrala y ábrela de nuevo.');
-      return;
-    }
-    void save((api) => api.setRate(month, read.rate), onClose);
+    void save((api) => api.setRate(month, read.rate), onClose, unchanged);
   }
 
   return (

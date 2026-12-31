@@ -6,8 +6,12 @@ import { ReadNotice } from '@/finance/ReadNotice';
 import { RuleSheet } from '@/finance/sheets/RuleSheet';
 import { plainText } from '@/finance/text';
 import type { Rule } from '@/finance/types';
+import { Updating } from '@/finance/Updating';
 import { useRead } from '@/finance/useRead';
 import { Icon } from '@/ui/icons';
+
+const matches = (count: number) =>
+  count === 0 ? 'Ninguna regla coincide.' : count === 1 ? '1 regla' : `${count} reglas`;
 
 export function RulesSection() {
   const { categories } = useFinance();
@@ -27,12 +31,25 @@ export function RulesSection() {
     .filter(({ rule, category }) => [rule.contains, category?.name ?? ''].some((t) => plainText(t).includes(sought)))
     .sort((a, b) => plainText(a.rule.contains).localeCompare(plainText(b.rule.contains), 'es'));
 
+  /** Not while a save is being read: the list is still the old one. */
+  const edit = (next: { rule?: Rule }) => {
+    if (!read.updating) setOpen(next);
+  };
+
   return (
     <section ref={region} aria-labelledby={heading} tabIndex={-1}>
       <h2 id={heading} className="group">
         Reglas
       </h2>
-      <ReadNotice read={read} failed={RULES_FAILED} stale={RULES_STALE} region={region} />
+      <Updating on={read.updating} />
+      <ReadNotice
+        read={read}
+        loading="Cargando las reglas"
+        failed={RULES_FAILED}
+        stale={RULES_STALE}
+        what="reglas"
+        region={region}
+      />
       {rules && (
         <>
           <div className="card stack">
@@ -54,7 +71,12 @@ export function RulesSection() {
                 {shown ? 'Ocultar reglas' : rules.length === 1 ? 'Ver la regla' : `Ver las ${rules.length} reglas`}
               </button>
             )}
-            <button className="button large" type="button" onClick={() => setOpen({})}>
+            <button
+              className="button large"
+              type="button"
+              aria-disabled={read.updating || undefined}
+              onClick={() => edit({})}
+            >
               Añadir regla
             </button>
           </div>
@@ -62,15 +84,15 @@ export function RulesSection() {
             {shown && rules.length > 0 && (
               <div className="stack">
                 <TextField label="Buscar regla" value={search} onChange={setSearch} />
-                {found.length === 0 ? (
-                  <p className="card" role="status">
-                    Ninguna regla coincide.
-                  </p>
-                ) : (
+                {/* Always in the page, so that what it comes to say is announced. */}
+                <p className="muted found" role="status" aria-label="Resultado de la búsqueda">
+                  {sought && matches(found.length)}
+                </p>
+                {found.length > 0 && (
                   <ul className="categories rules" aria-label="Reglas">
                     {found.map(({ rule, category }) => (
                       <li key={rule.id}>
-                        <button type="button" onClick={() => setOpen({ rule })}>
+                        <button type="button" aria-disabled={read.updating || undefined} onClick={() => edit({ rule })}>
                           <span className="what">
                             <span className="name">{rule.contains}</span>
                             <small>
@@ -90,11 +112,7 @@ export function RulesSection() {
         </>
       )}
       {open && (
-        <RuleSheet
-          rule={open.rule}
-          live={rules?.find((r) => r.id === open.rule?.id) ?? null}
-          onClose={() => setOpen(null)}
-        />
+        <RuleSheet rule={open.rule} rules={rules!} current={read.current} onClose={() => setOpen(null)} />
       )}
     </section>
   );

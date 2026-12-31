@@ -14,7 +14,14 @@ export type Read<T> = {
   updating: boolean;
   /** Asks again. It does nothing while the same question is already on its way. */
   retry: () => void;
+  /**
+   * The answer for the data as it is now: waits for what is on its way, asking once more if that
+   * failed; null when it cannot be known. It asks nothing when the answer on screen is current.
+   */
+  current: () => Promise<Answer<T> | null>;
 };
+
+export type Answer<T> = { data: T };
 
 /** `version` is that of the data when `data` was asked for. */
 type Held<T> = { key: string; status: ReadStatus; data: T | null; stale: boolean; version: number };
@@ -36,7 +43,7 @@ export function useRead<T>(
   question: (api: FinanceReader) => Promise<T>,
   { keep = false } = {},
 ): Read<T> {
-  const { ask, version, stale: sourceStale, returning, kept } = useReadSource();
+  const { ask, version, stale: sourceStale, returning, current: currentData, kept } = useReadSource();
   const first = (): Held<T> => {
     const last = keep ? kept.get(key) : undefined;
     if (last?.data === undefined || (last.version !== version && !last.stale)) return nothing(key);
@@ -51,13 +58,15 @@ export function useRead<T>(
     latest.current = { key, version, question };
   });
   /** The newest request on its way. An answer to any other is dropped. */
-  const running = useRef<{ of: string } | null>(null);
+  const running = useRef<{ of: string; answer?: Promise<Answer<T> | null> } | null>(null);
+  /** The last answer received, while nothing has failed since. */
+  const answered = useRef<{ of: string; data: T } | null>(null);
 
-  const start = useCallback(() => {
-    const { key, version, question } = latest.current;
+  const start = useCallback((version = latest.current.version): Promise<Answer<T> | null> => {
+    const { key, question } = latest.current;
     const of = `${version} ${key}`;
-    if (running.current?.of === of) return;
-    const own = { of };
+    if (running.current?.of === of) return running.current.answer!;
+    const own: NonNullable<typeof running.current> = { of };
     running.current = own;
     const request = ++requests;
     setHeld((before) => (before.status === 'failed' ? nothing(key) : before));
@@ -70,13 +79,16 @@ export function useRead<T>(
     const remember = (found: { data: unknown; version: number; stale: boolean }) => {
       if (keep && !((kept.get(key)?.request ?? 0) > request)) kept.set(key, { ...found, request });
     };
-    ask(question).then(
+    own.answer = ask(question).then(
       (data) => {
+        if (running.current === own) answered.current = { of, data };
         // Also when the reader left.
         remember({ data, version, stale: false });
         arrived(() => ({ key, status: 'ready', data, stale: false, version }));
+        return { data };
       },
       () => {
+        if (running.current === own) answered.current = null;
         const last = kept.get(key);
         remember({ data: last?.data, version: last?.version ?? version, stale: true });
         // The key may have changed on screen before its own read starts.
@@ -84,11 +96,22 @@ export function useRead<T>(
           if (before.key !== key) return before;
           return before.data === null ? { ...before, status: 'failed' } : { ...before, stale: true };
         });
+        return null;
       },
     );
+    return own.answer;
   }, [ask, keep, kept]);
 
-  useEffect(start, [start, key, version]);
+  useEffect(() => void start(), [start, key, version]);
+
+  const current = useCallback(async () => {
+    const provided = await currentData();
+    if (!provided) return null;
+    const of = `${provided.version} ${latest.current.key}`;
+    if (answered.current?.of === of) return { data: answered.current.data };
+    const waiting = running.current?.of === of ? await running.current.answer : null;
+    return waiting ?? start(provided.version);
+  }, [currentData, start]);
 
   const shown = held.key === key ? held : first();
 
@@ -100,7 +123,7 @@ export function useRead<T>(
     // The provider listens too, and first, as this is only added after a failure: when it
     // reads again, asking here would ask twice.
     const again = () => {
-      if (!returning()) start();
+      if (!returning()) void start();
     };
     window.addEventListener('online', again);
     return () => window.removeEventListener('online', again);
@@ -109,5 +132,7 @@ export function useRead<T>(
   const { status, data, stale } = shown;
   const updating = data !== null && !stale && shown.version < version;
 
-  return { status, data, stale, updating, retry: start };
+  const retry = useCallback(() => void start(), [start]);
+
+  return { status, data, stale, updating, retry, current };
 }

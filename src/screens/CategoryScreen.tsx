@@ -5,6 +5,7 @@ import { useFinance } from '@/finance/FinanceProvider';
 import { LIST_FAILED, LIST_STALE } from '@/finance/messages';
 import { formatMoney } from '@/finance/money';
 import { MonthNav } from '@/finance/MonthNav';
+import { ReadNotice } from '@/finance/ReadNotice';
 import { dayName, daysLeft, timeOf } from '@/finance/months';
 import { BudgetSheet } from '@/finance/sheets/BudgetSheet';
 import { accountName, MovementSheet, shownAmounts } from '@/finance/sheets/MovementSheet';
@@ -89,48 +90,18 @@ function Figures({ month, figures }: { month: string; figures: CategoryMonth }) 
 }
 
 function List({ month, categoryId, name }: { month: string; categoryId: string | null; name: string }) {
-  // While everything is old the app already says so, with its own way to try again.
-  const { stale: allStale } = useFinance();
-  const { status, data, stale, updating, retry } = useRead(`movements|${month}|${categoryId}`, (api) =>
-    api.categoryMovements(month, categoryId),
-  );
+  const read = useRead(`movements|${month}|${categoryId}`, (api) => api.categoryMovements(month, categoryId));
+  const { data, updating } = read;
   /** The movement of the open sheet, as last read: it outlives a list that no longer has it. */
   const [open, setOpen] = useState<CategoryMovement | null>(null);
   const fresh = data?.find((movement) => movement.id === open?.id);
   if (fresh && fresh !== open) setOpen(fresh);
   const region = useRef<HTMLElement>(null);
 
-  // The button goes away with the answer, so the focus moves to the list first.
-  function again() {
-    region.current!.focus({ preventScroll: true });
-    retry();
-  }
-  const retryButton = (
-    <button className="link" type="button" onClick={again}>
-      Volver a intentar
-    </button>
-  );
-
   return (
     <section ref={region} className="list" aria-label="Gastos" tabIndex={-1}>
       <Updating on={updating} />
-      {status === 'loading' && (
-        <p className="card muted" role="status">
-          Cargando gastos
-        </p>
-      )}
-      {status === 'failed' && (
-        <div className="card list-notice">
-          <p role="alert">{LIST_FAILED}</p>
-          {retryButton}
-        </div>
-      )}
-      {stale && !allStale && (
-        <div className="card list-notice">
-          <p role="alert">{LIST_STALE}</p>
-          {retryButton}
-        </div>
-      )}
+      <ReadNotice read={read} loading="Cargando gastos" failed={LIST_FAILED} stale={LIST_STALE} region={region} />
       {data &&
         (data.length === 0 ? (
           <p className="card">Este mes no hay gastos en {name}.</p>

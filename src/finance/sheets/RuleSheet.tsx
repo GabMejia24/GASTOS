@@ -3,18 +3,20 @@ import { useFinance } from '@/finance/FinanceProvider';
 import { ErrorText, SaveButton, TextField } from '@/finance/fields';
 import { plainText } from '@/finance/text';
 import type { Rule } from '@/finance/types';
-import { useChanged } from '@/finance/useChanged';
+import type { Answer } from '@/finance/useRead';
+import { useUnchanged } from '@/finance/useUnchanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
 type Props = {
   rule?: Rule;
-  /** The same rule as last read; null for a new one, or once it is gone. */
-  live: Rule | null;
+  /** The rules on screen, and as they are now. */
+  rules: Rule[];
+  current: () => Promise<Answer<Rule[]> | null>;
   onClose: () => void;
 };
 
-export function RuleSheet({ rule, live, onClose }: Props) {
+export function RuleSheet({ rule, rules, current, onClose }: Props) {
   const { categories } = useFinance();
   const [contains, setContains] = useState(rule?.contains ?? '');
   const [categoryId, setCategoryId] = useState(rule?.categoryId ?? '');
@@ -23,13 +25,22 @@ export function RuleSheet({ rule, live, onClose }: Props) {
   const field = useRef<HTMLInputElement>(null);
   const choice = useRef<HTMLSelectElement>(null);
   const warning = useRef<HTMLDivElement>(null);
-  const changed = useChanged(live);
+  const unchanged = useUnchanged(
+    rules,
+    current,
+    (found) => found.find((r) => r.id === rule?.id) ?? null,
+    'Esta regla cambió mientras la editabas. Ciérrala y ábrela de nuevo.',
+  );
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  /** The deletion was asked about and given up: the focus goes back to where it was asked. */
+  const givenUp = useRef(false);
   const { busy, error, setError, save } = useSave();
   // An archived category is offered only to the rule that already has it.
   const offered = categories.filter((c) => !c.archived || c.id === rule?.categoryId);
 
   useEffect(() => {
     if (deleting) warning.current!.focus();
+    else if (givenUp.current) deleteButton.current!.focus();
   }, [deleting]);
 
   function submit(event: FormEvent) {
@@ -49,11 +60,7 @@ export function RuleSheet({ rule, live, onClose }: Props) {
       choice.current!.focus();
       return;
     }
-    if (changed) {
-      setError('Esta regla cambió mientras la editabas. Ciérrala y ábrela de nuevo.');
-      return;
-    }
-    void save((api) => api.saveRule({ id: rule?.id ?? null, contains, categoryId }), onClose);
+    void save((api) => api.saveRule({ id: rule?.id ?? null, contains, categoryId }), onClose, rule && unchanged);
   }
 
   return (
@@ -88,11 +95,20 @@ export function RuleSheet({ rule, live, onClose }: Props) {
               className="button large"
               type="button"
               disabled={busy}
-              onClick={() => void save((api) => api.deleteRule(rule!.id), onClose)}
+              onClick={() => void save((api) => api.deleteRule(rule!.id), onClose, unchanged)}
             >
               {busy ? 'Borrando' : 'Sí, borrar'}
             </button>
-            <button className="button secondary large" type="button" disabled={busy} onClick={() => setDeleting(false)}>
+            <button
+              className="button secondary large"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                givenUp.current = true;
+                setError('');
+                setDeleting(false);
+              }}
+            >
               No, conservar
             </button>
           </>
@@ -101,6 +117,7 @@ export function RuleSheet({ rule, live, onClose }: Props) {
             <SaveButton busy={busy}>Guardar</SaveButton>
             {rule && (
               <button
+                ref={deleteButton}
                 className="button secondary large"
                 type="button"
                 disabled={busy}

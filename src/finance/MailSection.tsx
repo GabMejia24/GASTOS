@@ -5,11 +5,12 @@ import { ReadNotice } from '@/finance/ReadNotice';
 import { CreateKeySheet, RevokeKeySheet } from '@/finance/sheets/KeySheet';
 import { MailSheet } from '@/finance/sheets/MailSheet';
 import type { MailSettings, MailStatus } from '@/finance/types';
+import { Updating } from '@/finance/Updating';
 import { useMailStatus } from '@/finance/useMailStatus';
 import { useRead } from '@/finance/useRead';
 
 /** What each sheet was opened with. */
-type Open = { sheet: 'create'; replaces: boolean } | { sheet: 'revoke' } | { sheet: 'settings'; settings: MailSettings };
+type Open = { sheet: 'create' } | { sheet: 'revoke' } | { sheet: 'settings'; settings: MailSettings };
 
 export function MailSection() {
   const status = useMailStatus();
@@ -19,14 +20,32 @@ export function MailSection() {
   const heading = useId();
   const close = () => setOpen(null);
   const found = status.data;
+  // What a save changed is still on its way: nothing is opened over the old answer. The buttons
+  // keep the focus, so they only look disabled.
+  const noKey = status.updating || status.stale;
 
   return (
     <section ref={region} aria-labelledby={heading} tabIndex={-1}>
       <h2 id={heading} className="group">
         Correo
       </h2>
-      <ReadNotice read={status} failed={STATUS_FAILED} stale={STATUS_STALE} region={region} />
-      <ReadNotice read={settings} failed={SETTINGS_FAILED} stale={SETTINGS_STALE} region={region} />
+      <Updating on={status.updating || settings.updating} />
+      <ReadNotice
+        read={status}
+        loading="Cargando el estado del correo"
+        failed={STATUS_FAILED}
+        stale={STATUS_STALE}
+        what="estado del correo"
+        region={region}
+      />
+      <ReadNotice
+        read={settings}
+        loading="Cargando los ajustes del correo"
+        failed={SETTINGS_FAILED}
+        stale={SETTINGS_STALE}
+        what="ajustes del correo"
+        region={region}
+      />
       <div className="card stack mail">
         {found && (
           <>
@@ -35,12 +54,18 @@ export function MailSection() {
               // Once connected, another key would stop the script: not the thing to reach for.
               className={found.connected ? 'button secondary large' : 'button large'}
               type="button"
-              onClick={() => setOpen({ sheet: 'create', replaces: found.connected })}
+              aria-disabled={noKey || undefined}
+              onClick={() => !noKey && setOpen({ sheet: 'create' })}
             >
               Crear clave
             </button>
             {found.connected && (
-              <button className="button secondary large" type="button" onClick={() => setOpen({ sheet: 'revoke' })}>
+              <button
+                className="button secondary large"
+                type="button"
+                aria-disabled={status.updating || undefined}
+                onClick={() => !status.updating && setOpen({ sheet: 'revoke' })}
+              >
                 Anular clave
               </button>
             )}
@@ -50,14 +75,17 @@ export function MailSection() {
           className="button secondary large"
           type="button"
           disabled={!settings.data}
-          onClick={() => setOpen({ sheet: 'settings', settings: settings.data! })}
+          aria-disabled={settings.updating || undefined}
+          onClick={() => !settings.updating && setOpen({ sheet: 'settings', settings: settings.data! })}
         >
           Ajustes del correo
         </button>
       </div>
-      {open?.sheet === 'create' && <CreateKeySheet replaces={open.replaces} onClose={close} />}
+      {open?.sheet === 'create' && (
+        <CreateKeySheet replaces={found?.connected ?? false} current={status.current} onClose={close} />
+      )}
       {open?.sheet === 'revoke' && <RevokeKeySheet onClose={close} />}
-      {open?.sheet === 'settings' && <MailSheet settings={open.settings} live={settings.data!} onClose={close} />}
+      {open?.sheet === 'settings' && <MailSheet settings={open.settings} current={settings.current} onClose={close} />}
     </section>
   );
 }

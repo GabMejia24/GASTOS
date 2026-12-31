@@ -24,7 +24,7 @@ import { currentDay, currentMonth, msToNextDay } from '@/finance/months';
 import type { Account, Balance, Category, MonthSummary, Result } from '@/finance/types';
 import { dropSheets } from '@/ui/motion';
 
-type Data = {
+export type Data = {
   month: string;
   summary: MonthSummary;
   categories: Category[];
@@ -34,6 +34,9 @@ type Data = {
   /** The first month with a rate after `month`, the one on screen. */
   nextRateMonth: string | null;
 };
+
+/** The data as of the newest read, and the number that read has. */
+export type Current = { data: Data; version: number };
 
 type State =
   | { status: 'loading' }
@@ -53,6 +56,11 @@ type Finance = Data & {
   stale: boolean;
   setMonth: (month: string) => Promise<Result>;
   reload: () => Promise<void>;
+  /**
+   * The data once nothing is being read, asking once more if the last read failed; null when it
+   * cannot be known. It asks nothing when what is on screen is current.
+   */
+  current: () => Promise<Current | null>;
   /** Saves a change and reads again. It never throws. */
   run: (change: (api: FinanceApi) => Promise<void>) => Promise<Result>;
 };
@@ -70,6 +78,8 @@ type Source = {
   version: number;
   /** The last read of the data failed: it is read again when the network returns. */
   stale: boolean;
+  /** See `current` of the data. */
+  current: () => Promise<Current | null>;
   /** The data is being read because the user came back, which brings these reads too. */
   returning: () => boolean;
   /** Asks the database, only if it would be as this account. */
@@ -121,8 +131,13 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   /** Nothing was read, or what is shown may be old: worth reading when the network returns. */
   const behind = useRef(false);
   behind.current = state.status === 'failed' || (state.status === 'ready' && state.notice !== '');
-  /** When coming back last read, and whether that read is still on its way. */
-  const returned = useRef({ at: -Infinity, reading: false });
+  /** When the last full read started. */
+  const readAt = useRef(-Infinity);
+  /** The read that coming back started, and whether it is still on its way. */
+  const returned = useRef({ reading: false });
+  /** What the newest read brought, and whether the one after it failed. They do not wait for a render. */
+  const last = useRef<Current | null>(null);
+  const old = useRef(false);
   const leave = useLeave();
 
   // Signing out or changing account takes this down, and with it whatever its sheets showed.
@@ -149,6 +164,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
     (quiet = false) => {
       const own = ++sequence.current;
       const asked = wanted.current;
+      readAt.current = Date.now();
 
       const fetchAll = async (api: FinanceReader): Promise<Data> => {
         const [summary, categories, accounts, balances, firstRateMonth, nextRateMonth] = await Promise.all([
@@ -167,6 +183,8 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
           if (own !== sequence.current) return latest.current;
           shown.current = asked;
           unread.current = false;
+          last.current = { data, version: own };
+          old.current = false;
           setState({ status: 'ready', data, notice: '', version: own });
           return {};
         },
@@ -174,6 +192,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
           if (own !== sequence.current) return latest.current;
           if (shown.current) wanted.current = shown.current;
           const notice = unread.current ? SAVED_NOT_REFRESHED : quiet ? '' : REFRESH_FAILED;
+          if (notice) old.current = true;
           setState((previous) => {
             if (previous.status !== 'ready') return { status: 'failed' };
             return notice ? { ...previous, notice } : previous;
@@ -193,6 +212,23 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
     setState((previous) => (previous.status === 'failed' ? { status: 'loading' } : previous));
     await read();
   }, [read]);
+
+  const current = useCallback(async (): Promise<Current | null> => {
+    const settled = async () => {
+      let seen;
+      do {
+        seen = latest.current;
+        await seen;
+      } while (seen !== latest.current);
+    };
+    await settled();
+    if (old.current) {
+      // Sends its request before it returns.
+      void reload();
+      await settled();
+    }
+    return old.current ? null : last.current;
+  }, [reload]);
 
   const setMonth = useCallback(
     async (month: string): Promise<Result> => {
@@ -227,7 +263,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
 
   /** Reads again keeping what is on screen, so nothing blanks and no sheet closes. */
   const reread = useCallback(() => {
-    const own = { at: Date.now(), reading: true };
+    const own = { reading: true };
     returned.current = own;
     void reload().finally(() => (own.reading = false));
   }, [reload]);
@@ -236,10 +272,9 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
 
   /** A sign that the user is back. What is old is read at once. */
   const comeBack = useCallback(() => {
-    const { at, reading } = returned.current;
     // Several signs come together, and one read is enough for them.
-    if (reading || document.visibilityState !== 'visible') return;
-    if (behind.current || Date.now() - at >= RETURN_GAP) reread();
+    if (returned.current.reading || document.visibilityState !== 'visible') return;
+    if (behind.current || Date.now() - readAt.current >= RETURN_GAP) reread();
   }, [reread]);
 
   useEffect(() => {
@@ -314,11 +349,12 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
             kept,
             setMonth,
             reload,
+            current,
             run,
           }
         : null,
     // `day` is not handed out: it is here so that the screens count the days again.
-    [state, day, ask, returning, kept, setMonth, reload, run],
+    [state, day, ask, returning, kept, setMonth, reload, current, run],
   );
 
   if (value) return <FinanceContext value={value}>{children}</FinanceContext>;

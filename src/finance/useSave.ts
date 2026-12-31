@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FinanceApi } from '@/finance/api';
 import { useFinance } from '@/finance/FinanceProvider';
+import type { Check } from '@/finance/useUnchanged';
 
-/** One save at a time, with its message. `done` runs only while the form is still on screen. */
+/**
+ * One save at a time, with its message. `done` runs only while the form is still on screen.
+ * A `check` runs first, already as part of saving, and may refuse it.
+ */
 export function useSave() {
   const { run } = useFinance();
   const [busy, setBusy] = useState(false);
@@ -18,11 +22,23 @@ export function useSave() {
     };
   }, []);
 
-  async function save(change: (api: FinanceApi) => Promise<void>, done?: () => void) {
+  async function save(change: (api: FinanceApi) => Promise<void>, done?: () => void, check?: Check) {
     if (locked.current) return false;
     locked.current = true;
     setBusy(true);
     setError('');
+    if (check) {
+      const problem = await check();
+      // Nothing is sent for a form that is gone.
+      if (!mounted.current || problem) {
+        locked.current = false;
+        if (mounted.current) {
+          setBusy(false);
+          setError(problem);
+        }
+        return false;
+      }
+    }
     const result = await run(change);
     locked.current = false;
     if (!mounted.current) return result.ok;

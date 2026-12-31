@@ -92,6 +92,12 @@ const settle = () => act(async () => void (await new Promise((resolve) => setTim
 const offline = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
 const backOnline = () => act(async () => void window.dispatchEvent(new Event('online')));
 
+/** The app is seen again, long enough after the last read for that to read anew. */
+function seenAgain() {
+  vi.setSystemTime(Date.now() + 30_000);
+  return document.dispatchEvent(new Event('visibilitychange'));
+}
+
 beforeEach(() => {
   renders = [];
   keeping = false;
@@ -164,7 +170,7 @@ describe('reading again', () => {
   it.each([
     ['a save', () => finance.run((api) => api.setRate('2027-01-01', '61'))],
     ['"Actualizar"', () => finance.reload()],
-    ['a return to the app', async () => void document.dispatchEvent(new Event('visibilitychange'))],
+    ['a return to the app', async () => void seenAgain()],
     [
       'midnight',
       async () => {
@@ -518,6 +524,7 @@ describe('when the network returns', () => {
   it('reads once more, with the rest of the data, what was read well', async () => {
     const { db } = setup();
     await shows('food ready m-food');
+    vi.setSystemTime(Date.now() + 30_000);
     await backOnline();
     await settle();
     expect(sent(db)).toHaveLength(2);

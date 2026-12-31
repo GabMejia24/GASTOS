@@ -66,6 +66,8 @@ const closed = () => waitFor(() => expect(dialog()).not.toBeInTheDocument());
 async function elsewhere(db: ReturnType<typeof createFakeDb>, name: string, args: Record<string, unknown>) {
   await act(async () => {
     await db.client.rpc(name, args);
+    // Far enough from the last read for coming back to read again.
+    vi.setSystemTime(Date.now() + 30_000);
     document.dispatchEvent(new Event('visibilitychange'));
   });
 }
@@ -576,5 +578,31 @@ describe('a balance that changed elsewhere', () => {
     );
     expect(field('Lo que tienes ahora')).toHaveValue('80');
     expect(sent(db, 'fin_set_balance')).toHaveLength(1);
+  });
+});
+
+describe('saving an account or a balance while it is being read', () => {
+  it.each([
+    ['Editar Cuenta Uno', 'Nombre', 'Esta cuenta cambió', 'fin_save_account'],
+    ['Corregir saldo de Cuenta Uno', 'Lo que tienes ahora', 'Este saldo cambió', 'fin_set_balance'],
+  ])('waits, then compares: %s', async (opener, label, words, save) => {
+    const { db, user } = await setup();
+    await user.click(button(opener));
+    await type(user, label, '80');
+    const change =
+      save === 'fin_set_balance'
+        ? { p_account: 'debit', p_currency: 'DOP', p_amount: '7.00' }
+        : { ...cardArgs, p_id: 'debit', p_name: 'Otra', p_kind: 'debit', p_endings: [] };
+    await db.client.rpc(save, change);
+    const held = db.hold('fin_accounts');
+    await act(async () => {
+      vi.setSystemTime(Date.now() + 30_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await user.click(button('Guardar'));
+    expect(button('Guardando')).toBeDisabled();
+    await act(async () => held.stop());
+    expect(screen.getByRole('alert')).toHaveTextContent(words);
+    expect(sent(db, save)).toHaveLength(1);
   });
 });

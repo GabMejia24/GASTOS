@@ -6,11 +6,13 @@ type Props = {
   onClose: () => void;
   /** While true nothing closes the sheet, such as while it saves. */
   busy?: boolean;
+  /** Only its own button closes it, such as while it shows something that cannot be seen again. */
+  onlyButton?: boolean;
   children: ReactNode;
 };
 
 /** A modal dialog: from the bottom on phones, centred on wide screens. */
-export function Sheet({ title, onClose, busy = false, children }: Props) {
+export function Sheet({ title, onClose, busy = false, onlyButton = false, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
   // What had the focus before the sheet took it. Read while rendering: by the time an effect
@@ -19,6 +21,8 @@ export function Sheet({ title, onClose, busy = false, children }: Props) {
   const close = () => {
     if (!busy) onClose();
   };
+  /** Escape, the backdrop and the browser's own ways of closing. */
+  const held = busy || onlyButton;
 
   useLayoutEffect(() => leaveSheet(ref.current!), []);
 
@@ -43,20 +47,20 @@ export function Sheet({ title, onClose, busy = false, children }: Props) {
       aria-labelledby={heading}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        if (!held) onClose();
       }}
       // Refusing the key stops the browser before it asks to cancel.
       onKeyDown={(event) => {
-        if (busy && event.key === 'Escape') event.preventDefault();
+        if (held && event.key === 'Escape') event.preventDefault();
       }}
       // A browser may close it all the same, such as on a second Back.
       onClose={() => {
-        if (busy) ref.current!.showModal();
+        if (held) ref.current!.showModal();
         else onClose();
       }}
       onClick={(event) => {
         // Only the backdrop reports the dialog itself as the target.
-        if (event.target === ref.current) close();
+        if (event.target === ref.current && !held) onClose();
       }}
     >
       <div className="sheet-body">

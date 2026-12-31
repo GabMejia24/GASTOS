@@ -74,6 +74,12 @@ const reads = (db: Db) => db.calls.filter((c) => c.name === 'fin_category_moveme
 const detail = (term: string) => within(screen.getByRole('dialog')).getByText(term, { selector: 'dt' }).nextElementSibling;
 const online = () => act(async () => void window.dispatchEvent(new Event('online')));
 
+/** The app is seen again, long enough after the last read for that to read anew. */
+function seenAgain() {
+  vi.setSystemTime(Date.now() + 30_000);
+  return document.dispatchEvent(new Event('visibilitychange'));
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2027-01-20T12:00:00-04:00'));
@@ -133,7 +139,7 @@ describe('the screen of a category', () => {
     const { db } = await setup();
     await movement('Colmado Uno');
     const held = db.hold('fin_category_movements');
-    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => void seenAgain());
     const saying = await screen.findByText('Actualizando…');
     expect(saying.closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
     await act(async () => held.stop());
@@ -282,7 +288,7 @@ describe('reading the list', () => {
     const { db, user } = await setup();
     await movement('Colmado Uno');
     db.fail('fin_category_movements');
-    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => void seenAgain());
     expect(await screen.findByRole('alert')).toHaveTextContent('Esta lista puede estar desactualizada.');
     await movement('Colmado Uno');
     await user.click(button('Volver a intentar'));
@@ -295,12 +301,12 @@ describe('reading the list', () => {
     await movement('Colmado Uno');
     // First the list alone is old, and then the rest too.
     db.fail('fin_category_movements');
-    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => void seenAgain());
     expect(await screen.findByText('Esta lista puede estar desactualizada.')).toBeInTheDocument();
     db.fail('fin_month_summary');
     // Coming back reads again at most every 30 seconds.
     vi.setSystemTime(Date.now() + 30_000);
-    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => void seenAgain());
     expect(await screen.findByText('No se pudieron actualizar tus datos.')).toBeInTheDocument();
     expect(screen.queryByText('Esta lista puede estar desactualizada.')).not.toBeInTheDocument();
     await movement('Colmado Uno');
@@ -413,7 +419,7 @@ describe('the sheet of a movement', () => {
   });
 
   /** As coming back to the app: everything is read again. */
-  const readAgain = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+  const readAgain = () => act(async () => void seenAgain());
 
   it('shows what a new read says while it is open', async () => {
     const { db, user } = await setup({ movements: [row('Antes')] });
@@ -546,6 +552,7 @@ describe('going in and out of a category', () => {
     await back(user);
     await waitFor(() => expect(heading()).toHaveTextContent('Inicio'));
     expect(scroll.asked).toHaveBeenLastCalledWith(0, 640);
-    expect(main().getByRole('link', { name: /^Comida/ })).toHaveFocus();
+    // The focus is given after the screen is on the page.
+    await waitFor(() => expect(main().getByRole('link', { name: /^Comida/ })).toHaveFocus());
   });
 });

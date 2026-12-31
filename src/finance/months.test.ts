@@ -8,7 +8,10 @@ import {
   fullDate,
   monthName,
   msToNextDay,
-  timeOf, momentOf, timeAgo } from '@/finance/months';
+  timeOf,
+  momentOf,
+  timeAgo,
+} from '@/finance/months';
 
 const at = (text: string) => new Date(text);
 

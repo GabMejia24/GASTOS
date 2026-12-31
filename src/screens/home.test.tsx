@@ -226,6 +226,25 @@ describe('the month', () => {
 });
 
 describe('budgets', () => {
+  it.each([false, true])('is not saved over one changed elsewhere (still being read: %s)', async (slow) => {
+    const { db, user } = await setup();
+    await openBudget(user);
+    const field = screen.getByLabelText('Presupuesto');
+    await user.clear(field);
+    await user.type(field, '700');
+    await db.client.rpc('fin_set_budget', { p_category: 'food', p_month: JANUARY, p_amount: '900' });
+    const held = slow ? db.hold('fin_month_summary') : null;
+    await act(async () => {
+      vi.setSystemTime(Date.now() + 30_000);
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await user.click(button('Guardar'));
+    await act(async () => held?.stop());
+    expect(screen.getByRole('alert')).toHaveTextContent('Este presupuesto cambió mientras lo editabas.');
+    expect(field).toHaveValue('700');
+    expect(budgetCalls(db)).toHaveLength(1);
+  });
+
   it('changes a budget from its category', async () => {
     const { db, user } = await setup();
     await openBudget(user);
@@ -407,19 +426,5 @@ describe('the mail warning', () => {
     await act(async () => {});
     expect(notice()).toBeUndefined();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it('does not save a budget that changed elsewhere while it was edited', async () => {
-    const { db, user } = await setup();
-    await openBudget(user);
-    const field = screen.getByLabelText('Presupuesto');
-    await user.clear(field);
-    await user.type(field, '700');
-    await db.client.rpc('fin_set_budget', { p_category: 'food', p_month: JANUARY, p_amount: '900' });
-    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
-    await user.click(button('Guardar'));
-    expect(screen.getByRole('alert')).toHaveTextContent('Este presupuesto cambió mientras lo editabas.');
-    expect(field).toHaveValue('700');
-    expect(budgetCalls(db)).toHaveLength(1);
   });
 });

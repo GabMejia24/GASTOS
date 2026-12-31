@@ -83,6 +83,12 @@ const many = () =>
     spent: Object.fromEntries(NAMES.map((name, i) => [`${JANUARY}|${name.toLowerCase()}`, 800 - i * 100])),
   });
 
+/** The app is seen again, long enough after the last read for that to read anew. */
+function seenAgain() {
+  vi.setSystemTime(Date.now() + 30_000);
+  return document.dispatchEvent(new Event('visibilitychange'));
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2027-01-20T12:00:00-04:00'));
@@ -394,7 +400,7 @@ describe('reading the two charts', () => {
     const { db, user } = await setup();
     await drawn('Comida');
     db.fail('fin_month_top');
-    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await act(async () => void seenAgain());
     expect(await ringCard().findByRole('alert')).toHaveTextContent('Esta gráfica puede estar desactualizada.');
     expect(rows(RING).length).toBeGreaterThan(0);
     await user.click(ringCard().getByRole('button', { name: 'Volver a intentar' }));
@@ -418,7 +424,7 @@ describe('reading the two charts', () => {
 });
 
 describe('while the charts are read anew', () => {
-  const readAgain = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+  const readAgain = () => act(async () => void seenAgain());
   const pause = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 500))));
   const saying = () => screen.queryAllByText('Actualizando…');
 

@@ -53,7 +53,7 @@ export function createFakeDb(seed: Seed = {}) {
       archived_at: null,
       ...row,
     })),
-    fin_account_endings: [...(seed.endings ?? [])],
+    fin_account_endings: (seed.endings ?? []).map((row) => ({ ...row })),
   };
   const budgets = Object.entries(seed.budgets ?? {}).map(([key, amount]) => {
     const [month, category] = key.split('|') as [string, string];
@@ -61,11 +61,11 @@ export function createFakeDb(seed: Seed = {}) {
   });
   const rates = Object.entries(seed.rates ?? {}).map(([month, rate]) => ({ month, rate }));
   tables.fin_rates = rates;
-  tables.fin_rules = [...(seed.rules ?? [])];
+  tables.fin_rules = (seed.rules ?? []).map((row) => ({ ...row }));
   tables.fin_settings = seed.settings ? [{ ...seed.settings }] : [];
   const mail: Row = { connected: false, last_read_at: null, last_email_at: null, late: false, silent: false, ...seed.mail };
   let keys = 0;
-  const balances: Row[] = [...(seed.balances ?? [])];
+  const balances: Row[] = (seed.balances ?? []).map((row) => ({ ...row }));
   let ids = 0;
   const movements: Row[] = [...(seed.movements ?? [])];
 

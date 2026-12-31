@@ -4,7 +4,7 @@ import { AmountField, DayField, ErrorText, Options, SaveButton, TextField } from
 import { KINDS, kindOf } from '@/finance/kinds';
 import { AMOUNT_PROBLEM, amountText, formatMoney, parseAmount } from '@/finance/money';
 import type { Account, AccountInput, AccountKind, Currency } from '@/finance/types';
-import { useChanged } from '@/finance/useChanged';
+import { UNCHECKED, useUnchanged } from '@/finance/useUnchanged';
 import { useSave } from '@/finance/useSave';
 import { Sheet } from '@/ui/Sheet';
 
@@ -13,10 +13,17 @@ type Props = { account?: Account; onClose: () => void };
 type Field = 'name' | 'endings' | 'limitDop' | 'limitUsd';
 
 export function AccountSheet({ account, onClose }: Props) {
-  const { accounts, balances } = useFinance();
+  const finance = useFinance();
+  const { accounts, balances } = finance;
   /** The account as it is now; `account` is the one the form was filled from. */
   const live = accounts.find((a) => a.id === account?.id);
-  const changed = useChanged(live ?? null);
+  const changedMessage = 'Esta cuenta cambió mientras la editabas. Ciérrala y ábrela de nuevo.';
+  const unchanged = useUnchanged(
+    finance,
+    finance.current,
+    (data) => data.accounts.find((a) => a.id === account?.id) ?? null,
+    changedMessage,
+  );
   const [name, setName] = useState(account?.name ?? '');
   const [bank, setBank] = useState(account?.bank ?? '');
   const [kind, setKind] = useState<AccountKind>(account?.kind ?? 'debit');
@@ -63,11 +70,6 @@ export function AccountSheet({ account, onClose }: Props) {
   function read(): AccountInput | null {
     setError('');
     setProblem(null);
-    if (changed) {
-      setError('Esta cuenta cambió mientras la editabas. Ciérrala y ábrela de nuevo.');
-      setWarned(false);
-      return null;
-    }
     const fail = (field: Field, message: string) => {
       const refs = { name: nameField, endings: endingsField, limitDop: limitDopField, limitUsd: limitUsdField };
       setProblem({ field, message });
@@ -98,7 +100,21 @@ export function AccountSheet({ account, onClose }: Props) {
     };
   }
 
-  const send = (input: AccountInput) => void save((api) => api.saveAccount(input), onClose);
+  async function check(input: AccountInput) {
+    let problem = await unchanged();
+    // Removing the dollar line is accepted knowing its balance: that must still be the one.
+    if (!problem && live?.hasUsdLine && !input.hasUsdLine) {
+      const now = await finance.current();
+      const owed = now?.data.balances.find((b) => b.accountId === account?.id && b.currency === 'USD')?.balance ?? 0;
+      problem = !now ? UNCHECKED : owed !== usdBalance ? changedMessage : '';
+    }
+    if (problem) setWarned(false);
+    return problem;
+  }
+
+  // A new account has nothing to write over.
+  const send = (input: AccountInput) =>
+    void save((api) => api.saveAccount(input), onClose, account && (() => check(input)));
 
   function submit(event: FormEvent) {
     event.preventDefault();

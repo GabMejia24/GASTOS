@@ -103,6 +103,10 @@ export function timeAgo(instant: string, now = new Date()): string {
   // The clock of the device may run behind that of the database.
   if (minutes < 1) return 'hace un momento';
   const [count, unit] =
-    minutes < 60 ? [minutes, 'minuto'] : minutes < 1440 ? [Math.floor(minutes / 60), 'hora'] : [Math.floor(minutes / 1440), 'día'];
+    minutes < 60
+      ? [minutes, 'minuto']
+      : minutes < 1440
+        ? [Math.floor(minutes / 60), 'hora']
+        : [Math.floor(minutes / 1440), 'día'];
   return `hace ${count} ${unit}${count === 1 ? '' : 's'}`;
 }

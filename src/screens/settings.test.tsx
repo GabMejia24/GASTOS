@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { createFakeAuth, session } from '@/test/fakeAuth';
+import { createFakeAuth, session, sessionFor } from '@/test/fakeAuth';
 import { createFakeDb, type Seed } from '@/test/fakeDb';
 
 const MONTH_CHANGED = 'Cambió el mes. Revisa lo que cambia ahora y pulsa Guardar otra vez.';
@@ -137,6 +137,7 @@ describe('categories', () => {
     await type(user, 'Nombre', 'Mercado');
     await act(async () => {
       await db.client.rpc('fin_save_category', { p_id: 'food', p_name: 'Cena', p_icon: 'olla' });
+      vi.setSystemTime(Date.now() + 30_000);
       document.dispatchEvent(new Event('visibilitychange'));
     });
     await user.click(button('Guardar'));
@@ -145,6 +146,20 @@ describe('categories', () => {
     );
     expect(sent(db, 'fin_save_category')).toHaveLength(1);
     expect(field('Nombre')).toHaveValue('Mercado');
+  });
+
+  it('waits for the categories being read before saving one', async () => {
+    const { db, user } = await setup();
+    await user.click(button('Comida'));
+    await type(user, 'Nombre', 'Mercado');
+    await db.client.rpc('fin_save_category', { p_id: 'food', p_name: 'Cena', p_icon: 'olla' });
+    const held = db.hold('fin_categories');
+    await returnToApp();
+    await user.click(button('Guardar'));
+    expect(button('Guardando')).toBeDisabled();
+    await act(async () => held.stop());
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta categoría cambió');
+    expect(sent(db, 'fin_save_category')).toHaveLength(1);
   });
 
   it('says what archiving and bringing back do to the budget', async () => {
@@ -287,6 +302,7 @@ describe('the dollar rate', () => {
     await type(user, 'Pesos por dólar', '61');
     await act(async () => {
       await db.client.rpc('fin_set_rate', { p_month: '2026-10-01', p_rate: '58.00' });
+      vi.setSystemTime(Date.now() + 30_000);
       document.dispatchEvent(new Event('visibilitychange'));
     });
     expect(screen.getByText('Los meses siguientes empiezan con esta tasa.')).toBeInTheDocument();
@@ -310,7 +326,14 @@ const mail = () => section('Correo');
 const connected = (more: Record<string, unknown> = {}) => ({
   mail: { connected: true, last_read_at: '2027-01-20T11:55:00-04:00', last_email_at: '2027-01-18T15:45:00-04:00', ...more },
 });
-const returnToApp = () => act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+/** Far enough from the last read for coming back to read again. */
+const returnToApp = () =>
+  act(async () => {
+    vi.setSystemTime(Date.now() + 30_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+const openerOff = (name: string | RegExp) => expect(button(name)).toHaveAttribute('aria-disabled', 'true');
+const UNCHECKED = 'No se pudo comprobar si esto cambió. Revisa tu conexión e inténtalo de nuevo.';
 
 describe('the mail', () => {
   it('says that it is not connected', async () => {
@@ -345,7 +368,7 @@ describe('the mail', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar el estado del correo.');
     expect(group('Categorías')).toBeInTheDocument();
     expect(within(mail()).queryByRole('button', { name: 'Crear clave' })).not.toBeInTheDocument();
-    await user.click(within(mail()).getByRole('button', { name: 'Volver a intentar' }));
+    await user.click(within(mail()).getByRole('button', { name: 'Volver a intentar: estado del correo' }));
     expect(await within(mail()).findByText(NOT_CONNECTED)).toBeInTheDocument();
   });
 
@@ -425,8 +448,108 @@ describe('the mail', () => {
       await openKey(user);
       db.fail('fin_create_ingest_key');
       await user.click(button('Crear la clave'));
-      expect(await screen.findByRole('alert')).toHaveTextContent('No sabemos si se guardó.');
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'La clave pudo haberse creado, y entonces la anterior ya no funciona. Crea otra clave.',
+      );
       expect(screen.queryByRole('textbox', { name: 'Clave' })).not.toBeInTheDocument();
+    });
+
+    it('says it may exist when the answer is lost', async () => {
+      const { db, user } = await setup();
+      await openKey(user);
+      db.lose('fin_create_ingest_key');
+      await user.click(button('Crear la clave'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('La clave pudo haberse creado');
+      // It did exist: creating another says what that does.
+      expect(await screen.findByRole('button', { name: 'Crear otra clave' })).toBeInTheDocument();
+    });
+
+    it('says what a refusal says', async () => {
+      const { db, user } = await setup();
+      await openKey(user);
+      db.fail('fin_create_ingest_key', { code: 'P0001', message: 'whatever' });
+      await user.click(button('Crear la clave'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo guardar.');
+    });
+
+    it('describes the field with what to do with it', async () => {
+      const { user } = await setup();
+      await create(user);
+      expect(keyField()).toHaveAccessibleDescription(/Pégala solo en el script.*no se puede volver a ver/);
+    });
+
+    it('closes only with its button while the key is on screen', async () => {
+      const { user } = await setup();
+      await create(user);
+      const sheet = screen.getByRole<HTMLDialogElement>('dialog');
+      await user.keyboard('{Escape}');
+      fireEvent.click(sheet);
+      sheet.open = false;
+      fireEvent(sheet, new Event('close'));
+      expect(sheet.open).toBe(true);
+      expect(keyField()).toHaveValue('clave-inventada-1');
+      await user.click(button('Cerrar'));
+      expect(dialog()).not.toBeInTheDocument();
+    });
+
+    it('is created once by a double tap', async () => {
+      const { db, user } = await setup();
+      await openKey(user);
+      const held = db.hold('fin_create_ingest_key');
+      const create = button('Crear la clave');
+      await act(async () => {
+        fireEvent.click(create);
+        fireEvent.click(create);
+      });
+      await act(async () => held.stop());
+      expect(sent(db, 'fin_create_ingest_key')).toHaveLength(1);
+      expect(keyField()).toHaveValue('clave-inventada-1');
+    });
+
+    it('does not outlive the account', async () => {
+      const { auth, user } = await setup();
+      await create(user);
+      Element.prototype.animate = vi.fn() as unknown as typeof Element.prototype.animate;
+      try {
+        await act(async () => auth.emit('SIGNED_IN', sessionFor('user-b')));
+        await screen.findByRole('navigation');
+        expect(document.body.innerHTML).not.toContain('clave-inventada');
+      } finally {
+        delete (Element.prototype as { animate?: unknown }).animate;
+      }
+    });
+
+    it('warns of a key created elsewhere while the sheet was open', async () => {
+      const { db, user } = await setup();
+      await openKey(user);
+      await db.client.rpc('fin_create_ingest_key');
+      await returnToApp();
+      expect(await screen.findByText(/el script que tienes ahora deja de funcionar/)).toBeInTheDocument();
+      expect(button('Crear otra clave')).toBeInTheDocument();
+    });
+
+    it('waits for the status being read before creating', async () => {
+      const { db, user } = await setup();
+      await openKey(user);
+      await db.client.rpc('fin_create_ingest_key');
+      const held = db.hold('fin_mail_status');
+      await returnToApp();
+      await user.click(screen.getByRole('button', { name: /^Crear (la|otra)/ }));
+      expect(sent(db, 'fin_create_ingest_key')).toHaveLength(1);
+      await act(async () => held.stop());
+      expect(button('Crear otra clave')).toBeInTheDocument();
+      expect(sent(db, 'fin_create_ingest_key')).toHaveLength(1);
+      expect(screen.getByRole('alert')).toHaveTextContent('Ya hay una clave creada en otro lugar.');
+    });
+
+    it('is not created while the status cannot be read', async () => {
+      const { db, user } = await setup();
+      await openKey(user);
+      db.fail('fin_mail_status', undefined, 2);
+      await returnToApp();
+      await user.click(button('Crear la clave'));
+      expect(await screen.findByText(UNCHECKED)).toBeInTheDocument();
+      expect(sent(db, 'fin_create_ingest_key')).toHaveLength(0);
     });
 
     it('is revoked only after confirming', async () => {
@@ -642,6 +765,234 @@ describe('the rules', () => {
     render(<App config={config} client={createFakeAuth(session, db).client} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar las reglas.');
     expect(group('Categorías')).toBeInTheDocument();
+  });
+});
+
+describe('saving right after coming back', () => {
+  async function editRate(user: User) {
+    await openRate(user);
+    await type(user, 'Pesos por dólar', '62');
+  }
+  const rateElsewhere = (db: ReturnType<typeof createFakeDb>) =>
+    db.client.rpc('fin_set_rate', { p_month: '2027-01-01', p_rate: '63' });
+  const reads = (db: ReturnType<typeof createFakeDb>) => sent(db, 'fin_month_summary').length;
+
+  it('waits for the data being read, saying so, and then compares', async () => {
+    const { db, user } = await setup();
+    await editRate(user);
+    await rateElsewhere(db);
+    const held = db.hold('fin_month_summary');
+    await returnToApp();
+    await user.click(button('Guardar'));
+    expect(button('Guardando')).toBeDisabled();
+    expect(sent(db, 'fin_set_rate')).toHaveLength(1);
+    await act(async () => held.stop());
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta tasa cambió mientras la editabas.');
+    expect(sent(db, 'fin_set_rate')).toHaveLength(1);
+    expect(field('Pesos por dólar')).toHaveValue('62');
+  });
+
+  it('reads once more when that read failed', async () => {
+    const { db, user } = await setup();
+    await editRate(user);
+    await rateElsewhere(db);
+    db.fail('fin_month_summary');
+    await returnToApp();
+    await user.click(button('Guardar'));
+    expect(await screen.findByText(/Esta tasa cambió/)).toBeInTheDocument();
+    expect(sent(db, 'fin_set_rate')).toHaveLength(1);
+  });
+
+  it('refuses when it cannot be read, keeping what was typed', async () => {
+    const { db, user } = await setup();
+    await editRate(user);
+    await rateElsewhere(db);
+    db.fail('fin_month_summary', undefined, 2);
+    await returnToApp();
+    await user.click(button('Guardar'));
+    expect(await screen.findByText(UNCHECKED)).toBeInTheDocument();
+    expect(sent(db, 'fin_set_rate')).toHaveLength(1);
+    expect(field('Pesos por dólar')).toHaveValue('62');
+    expect(button('Guardar')).toBeEnabled();
+  });
+
+  it('does not read again to save when nothing is being read', async () => {
+    const { db, user } = await setup();
+    await editRate(user);
+    const before = reads(db);
+    await user.click(button('Guardar'));
+    await closed();
+    // Only the read that follows every save.
+    expect(reads(db)).toBe(before + 1);
+  });
+
+  const openRule = async (user: User) => {
+    await user.click(await within(section('Reglas')).findByRole('button', { name: 'Ver la regla' }));
+    await user.click(within(section('Reglas')).getByRole('button', { name: /^BANCO DOS/ }));
+    await type(user, 'El comercio contiene', 'banco tres');
+  };
+  const RULE = { id: 'r2', contains: 'BANCO DOS', category_id: 'food' };
+  const changeRule = (db: ReturnType<typeof createFakeDb>) =>
+    db.client.rpc('fin_save_rule', { p_id: 'r2', p_contains: 'OTRO', p_category: 'food' });
+
+  it.each(['fin_month_summary', 'fin_rules'])('does not save a rule while %s is being read', async (slow) => {
+    const { db, user } = await setup({ rules: [RULE] });
+    await openRule(user);
+    await changeRule(db);
+    const held = db.hold(slow);
+    await returnToApp();
+    await user.click(button('Guardar'));
+    expect(button('Guardando')).toBeDisabled();
+    await act(async () => held.stop());
+    expect(await screen.findByText(/Esta regla cambió/)).toBeInTheDocument();
+    expect(sent(db, 'fin_save_rule')).toHaveLength(1);
+  });
+
+  it('refuses a rule when the rules cannot be read', async () => {
+    const { db, user } = await setup({ rules: [RULE] });
+    await openRule(user);
+    await changeRule(db);
+    db.fail('fin_rules', undefined, 2);
+    await returnToApp();
+    await user.click(button('Guardar'));
+    expect(await screen.findByText(UNCHECKED)).toBeInTheDocument();
+    expect(sent(db, 'fin_save_rule')).toHaveLength(1);
+    expect(field('El comercio contiene')).toHaveValue('banco tres');
+  });
+
+  it('does not save the mail settings while they are being read', async () => {
+    const { db, user } = await setup();
+    const open = within(mail()).getByRole('button', { name: 'Ajustes del correo' });
+    await waitFor(() => expect(open).toBeEnabled());
+    await user.click(open);
+    await type(user, 'Monto alto', '500');
+    await db.client.rpc('fin_save_settings', { p_payroll: null, p_high: '900', p_holder: '', p_summary: true });
+    const held = db.hold('fin_settings');
+    await returnToApp();
+    await user.click(button('Guardar'));
+    expect(button('Guardando')).toBeDisabled();
+    await act(async () => held.stop());
+    expect(await screen.findByText(/Estos ajustes cambiaron/)).toBeInTheDocument();
+    expect(sent(db, 'fin_save_settings')).toHaveLength(1);
+  });
+
+  it('does not delete a rule that changed', async () => {
+    const { db, user } = await setup({ rules: [RULE] });
+    await openRule(user);
+    await user.click(button('Borrar regla'));
+    await changeRule(db);
+    await returnToApp();
+    await user.click(button('Sí, borrar'));
+    expect(await screen.findByText(/Esta regla cambió/)).toBeInTheDocument();
+    expect(sent(db, 'fin_delete_rule')).toHaveLength(0);
+  });
+
+  it('gives the focus back to "Borrar regla" when the rule is kept', async () => {
+    const { user } = await setup({ rules: [RULE] });
+    await openRule(user);
+    await user.click(button('Borrar regla'));
+    await user.click(button('No, conservar'));
+    expect(button('Borrar regla')).toHaveFocus();
+  });
+});
+
+describe('right after a save', () => {
+  it('does not let the old mail settings be edited', async () => {
+    const { db, user } = await setup();
+    const open = () => within(mail()).getByRole('button', { name: 'Ajustes del correo' });
+    await waitFor(() => expect(open()).toBeEnabled());
+    await user.click(open());
+    await type(user, 'Monto alto', '500');
+    const held = db.hold('fin_settings');
+    await user.click(button('Guardar'));
+    await closed();
+    expect(open()).toHaveAttribute('aria-disabled', 'true');
+    expect(open()).toHaveFocus();
+    expect(await within(mail()).findByText('Actualizando…')).toBeInTheDocument();
+    await user.click(open());
+    expect(dialog()).not.toBeInTheDocument();
+    await act(async () => held.stop());
+    expect(open()).not.toHaveAttribute('aria-disabled');
+    await user.click(open());
+    expect(field('Monto alto')).toHaveValue('500.00');
+  });
+
+  it('does not offer the key while the status is old', async () => {
+    const { db, user } = await setup();
+    await user.click(await within(mail()).findByRole('button', { name: 'Crear clave' }));
+    const held = db.hold('fin_mail_status');
+    await user.click(button('Crear la clave'));
+    await user.click(await screen.findByRole('button', { name: 'Cerrar' }));
+    openerOff('Crear clave');
+    await act(async () => held.stop());
+    expect(button('Crear clave')).not.toHaveAttribute('aria-disabled');
+    expect(button('Anular clave')).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('does not let the old rules be opened', async () => {
+    const { db, user } = await setup({ rules: [{ id: 'r2', contains: 'BANCO DOS', category_id: 'food' }] });
+    const rules = () => section('Reglas');
+    await user.click(await within(rules()).findByRole('button', { name: 'Ver la regla' }));
+    await user.click(button('Añadir regla'));
+    await type(user, 'El comercio contiene', 'mercado');
+    await user.selectOptions(field('Categoría'), 'food');
+    const held = db.hold('fin_rules');
+    await user.click(button('Guardar'));
+    await closed();
+    openerOff('Añadir regla');
+    openerOff(/^BANCO DOS/);
+    await user.click(button(/^BANCO DOS/));
+    expect(dialog()).not.toBeInTheDocument();
+    expect(await within(rules()).findByText('Actualizando…')).toBeInTheDocument();
+    await act(async () => held.stop());
+    expect(button('Añadir regla')).not.toHaveAttribute('aria-disabled');
+  });
+});
+
+describe('what is announced', () => {
+  it('says how many rules a search finds', async () => {
+    const { user } = await setup({
+      rules: [
+        { id: 'r1', contains: 'uno', category_id: 'food' },
+        { id: 'r2', contains: 'dos', category_id: 'food' },
+      ],
+    });
+    await user.click(await within(section('Reglas')).findByRole('button', { name: 'Ver las 2 reglas' }));
+    const found = within(section('Reglas')).getByRole('status', { name: 'Resultado de la búsqueda' });
+    expect(found).toHaveTextContent('');
+    await type(user, 'Buscar regla', 'o');
+    expect(found).toHaveTextContent('2 reglas');
+    await type(user, 'Buscar regla', 'uno');
+    expect(found).toHaveTextContent('1 regla');
+    await type(user, 'Buscar regla', 'zz');
+    expect(found).toHaveTextContent('Ninguna regla coincide.');
+  });
+
+  it('tells the parts apart while they load and when they fail', async () => {
+    const db = createFakeDb(seed());
+    const held = ['fin_mail_status', 'fin_settings', 'fin_rules'].map((name) => {
+      db.fail(name);
+      return db.hold(name);
+    });
+    render(<App config={config} client={createFakeAuth(session, db).client} />);
+    await screen.findByRole('navigation');
+    for (const words of ['Cargando el estado del correo', 'Cargando los ajustes del correo', 'Cargando las reglas']) {
+      expect(screen.getByText(words)).toHaveAttribute('role', 'status');
+    }
+    await act(async () => held.forEach((answers) => answers.stop()));
+    for (const what of ['estado del correo', 'ajustes del correo', 'reglas']) {
+      expect(button(`Volver a intentar: ${what}`)).toHaveTextContent('Volver a intentar');
+    }
+  });
+
+  it('says what the daily summary is', async () => {
+    const { user } = await setup();
+    const open = within(mail()).getByRole('button', { name: 'Ajustes del correo' });
+    await waitFor(() => expect(open).toBeEnabled());
+    await user.click(open);
+    expect(
+      screen.getByText('Como mucho una vez al día, y solo si hay avisos nuevos: dice cuántos quedan por revisar.'),
+    ).toBeInTheDocument();
   });
 });
 
