@@ -57,8 +57,9 @@ type Finance = Data & {
   setMonth: (month: string) => Promise<Result>;
   reload: () => Promise<void>;
   /**
-   * The data once nothing is being read, asking once more if the last read failed; null when it
-   * cannot be known. It asks nothing when what is on screen is current.
+   * The data once nothing is being read, asking once more if the last read failed, unless the one
+   * waited for ran out of time; null when it cannot be known. It asks nothing when what is on
+   * screen is current.
    */
   current: () => Promise<Current | null>;
   /** Saves a change and reads again. It never throws. */
@@ -126,6 +127,8 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
   const shown = useRef<Wanted | null>(null);
   const sequence = useRef(0);
   const latest = useRef<Promise<{ error?: unknown }>>(Promise.resolve({}));
+  /** The newest read has not ended. */
+  const reading = useRef(false);
   /** A change was saved and nothing read after it has arrived. */
   const unread = useRef(false);
   /** Nothing was read, or what is shown may be old: worth reading when the network returns. */
@@ -165,6 +168,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
       const own = ++sequence.current;
       const asked = wanted.current;
       readAt.current = Date.now();
+      reading.current = true;
 
       const fetchAll = async (api: FinanceReader): Promise<Data> => {
         const [summary, categories, accounts, balances, firstRateMonth, nextRateMonth] = await Promise.all([
@@ -181,6 +185,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
       const outcome: Promise<{ error?: unknown }> = ask(fetchAll).then(
         (data) => {
           if (own !== sequence.current) return latest.current;
+          reading.current = false;
           shown.current = asked;
           unread.current = false;
           last.current = { data, version: own };
@@ -190,6 +195,7 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
         },
         (error: unknown) => {
           if (own !== sequence.current) return latest.current;
+          reading.current = false;
           if (shown.current) wanted.current = shown.current;
           const notice = unread.current ? SAVED_NOT_REFRESHED : quiet ? '' : REFRESH_FAILED;
           if (notice) old.current = true;
@@ -215,14 +221,17 @@ export function FinanceProvider({ client, signedIn, children }: Props) {
 
   const current = useCallback(async (): Promise<Current | null> => {
     const settled = async () => {
-      let seen;
+      let seen, outcome;
       do {
         seen = latest.current;
-        await seen;
+        outcome = await seen;
       } while (seen !== latest.current);
+      return outcome;
     };
-    await settled();
-    if (old.current) {
+    const waits = reading.current;
+    const { error } = await settled();
+    // After a time limit a second wait, maybe as long, would only keep the form locked.
+    if (old.current && !(waits && ranOutOfTime(error))) {
       // Sends its request before it returns.
       void reload();
       await settled();

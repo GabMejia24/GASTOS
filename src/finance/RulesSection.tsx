@@ -31,9 +31,10 @@ export function RulesSection() {
     .filter(({ rule, category }) => [rule.contains, category?.name ?? ''].some((t) => plainText(t).includes(sought)))
     .sort((a, b) => plainText(a.rule.contains).localeCompare(plainText(b.rule.contains), 'es'));
 
-  /** Not while a save is being read: the list is still the old one. */
+  /** What a save changed is still on its way, or could not be read: the list is the old one. */
+  const old = read.updating || read.stale;
   const edit = (next: { rule?: Rule }) => {
-    if (!read.updating) setOpen(next);
+    if (!old) setOpen(next);
   };
 
   return (
@@ -74,7 +75,7 @@ export function RulesSection() {
             <button
               className="button large"
               type="button"
-              aria-disabled={read.updating || undefined}
+              aria-disabled={old || undefined}
               onClick={() => edit({})}
             >
               Añadir regla
@@ -92,7 +93,7 @@ export function RulesSection() {
                   <ul className="categories rules" aria-label="Reglas">
                     {found.map(({ rule, category }) => (
                       <li key={rule.id}>
-                        <button type="button" aria-disabled={read.updating || undefined} onClick={() => edit({ rule })}>
+                        <button type="button" aria-disabled={old || undefined} onClick={() => edit({ rule })}>
                           <span className="what">
                             <span className="name">{rule.contains}</span>
                             <small>

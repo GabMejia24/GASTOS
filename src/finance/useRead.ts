@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FinanceReader } from '@/finance/api';
 import { useReadSource } from '@/finance/FinanceProvider';
+import { ranOutOfTime } from '@/finance/messages';
 
 export type ReadStatus = 'loading' | 'failed' | 'ready';
 
@@ -16,12 +17,16 @@ export type Read<T> = {
   retry: () => void;
   /**
    * The answer for the data as it is now: waits for what is on its way, asking once more if that
-   * failed; null when it cannot be known. It asks nothing when the answer on screen is current.
+   * failed, unless it ran out of time; null when it cannot be known. It asks nothing when the
+   * answer on screen is current.
    */
   current: () => Promise<Answer<T> | null>;
 };
 
 export type Answer<T> = { data: T };
+
+/** A request on its way; `late` once it was given up on after its time limit. */
+type Running<T> = { of: string; answer?: Promise<Answer<T> | null>; late?: boolean };
 
 /** `version` is that of the data when `data` was asked for. */
 type Held<T> = { key: string; status: ReadStatus; data: T | null; stale: boolean; version: number };
@@ -58,7 +63,7 @@ export function useRead<T>(
     latest.current = { key, version, question };
   });
   /** The newest request on its way. An answer to any other is dropped. */
-  const running = useRef<{ of: string; answer?: Promise<Answer<T> | null> } | null>(null);
+  const running = useRef<Running<T> | null>(null);
   /** The last answer received, while nothing has failed since. */
   const answered = useRef<{ of: string; data: T } | null>(null);
 
@@ -66,7 +71,7 @@ export function useRead<T>(
     const { key, question } = latest.current;
     const of = `${version} ${key}`;
     if (running.current?.of === of) return running.current.answer!;
-    const own: NonNullable<typeof running.current> = { of };
+    const own: Running<T> = { of };
     running.current = own;
     const request = ++requests;
     setHeld((before) => (before.status === 'failed' ? nothing(key) : before));
@@ -87,7 +92,8 @@ export function useRead<T>(
         arrived(() => ({ key, status: 'ready', data, stale: false, version }));
         return { data };
       },
-      () => {
+      (error: unknown) => {
+        own.late = ranOutOfTime(error);
         if (running.current === own) answered.current = null;
         const last = kept.get(key);
         remember({ data: last?.data, version: last?.version ?? version, stale: true });
@@ -105,12 +111,16 @@ export function useRead<T>(
   useEffect(() => void start(), [start, key, version]);
 
   const current = useCallback(async () => {
+    const tapped = running.current;
     const provided = await currentData();
     if (!provided) return null;
     const of = `${provided.version} ${latest.current.key}`;
     if (answered.current?.of === of) return { data: answered.current.data };
-    const waiting = running.current?.of === of ? await running.current.answer : null;
-    return waiting ?? start(provided.version);
+    // What was on its way when asked counts too: its wait was already spent.
+    const pending = [running.current, tapped].find((request) => request?.of === of);
+    if (!pending) return start(provided.version);
+    // After a time limit a second wait, maybe as long, would only keep the form locked.
+    return (await pending.answer!) ?? (pending.late ? null : start(provided.version));
   }, [currentData, start]);
 
   const shown = held.key === key ? held : first();

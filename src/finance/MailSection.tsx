@@ -23,6 +23,7 @@ export function MailSection() {
   // What a save changed is still on its way: nothing is opened over the old answer. The buttons
   // keep the focus, so they only look disabled.
   const noKey = status.updating || status.stale;
+  const oldSettings = settings.updating || settings.stale;
 
   return (
     <section ref={region} aria-labelledby={heading} tabIndex={-1}>
@@ -75,8 +76,8 @@ export function MailSection() {
           className="button secondary large"
           type="button"
           disabled={!settings.data}
-          aria-disabled={settings.updating || undefined}
-          onClick={() => !settings.updating && setOpen({ sheet: 'settings', settings: settings.data! })}
+          aria-disabled={oldSettings || undefined}
+          onClick={() => !oldSettings && setOpen({ sheet: 'settings', settings: settings.data! })}
         >
           Ajustes del correo
         </button>

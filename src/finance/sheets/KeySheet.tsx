@@ -8,7 +8,10 @@ import { UNCHECKED } from '@/finance/useUnchanged';
 import { Sheet } from '@/ui/Sheet';
 
 const NOT_COPIED = 'No se pudo copiar. Selecciona la clave y cópiala a mano.';
-const MAYBE_CREATED = 'La clave pudo haberse creado, y entonces la anterior ya no funciona. Crea otra clave.';
+const maybeCreated = (replaced: boolean) =>
+  replaced
+    ? 'La clave pudo haberse creado, y entonces la anterior ya no funciona. Crea otra clave.'
+    : 'La clave pudo haberse creado. Crea otra clave.';
 const APPEARED = 'Ya hay una clave creada en otro lugar.';
 
 type Props = {
@@ -29,6 +32,8 @@ export function CreateKeySheet({ replaces, current, onClose }: Props) {
   const box = useRef<HTMLTextAreaElement>(null);
   const { busy, error, save } = useSave();
   const advice = useId();
+  /** `replaces` as it was when creating: a lost answer is followed by a read that may find the new key. */
+  const [replaced, setReplaced] = useState(replaces);
 
   /** Nobody replaces a key without having read that it does. */
   async function check() {
@@ -89,12 +94,15 @@ export function CreateKeySheet({ replaces, current, onClose }: Props) {
                 ? 'Ya hay una clave. Si creas otra, el script que tienes ahora deja de funcionar hasta que pegues la nueva.'
                 : 'Con esta clave tu script de correo envía los gastos a la app. Se muestra una sola vez: ten el script a mano.'}
             </p>
-            <ErrorText>{error === UNKNOWN_OUTCOME ? MAYBE_CREATED : error}</ErrorText>
+            <ErrorText>{error === UNKNOWN_OUTCOME ? maybeCreated(replaced) : error}</ErrorText>
             <button
               className="button large"
               type="button"
               disabled={busy}
-              onClick={() => void save(async (api) => setKey(await api.createIngestKey()), undefined, check)}
+              onClick={() => {
+                setReplaced(replaces);
+                void save(async (api) => setKey(await api.createIngestKey()), undefined, check);
+              }}
             >
               {busy ? 'Creando' : replaces ? 'Crear otra clave' : 'Crear la clave'}
             </button>

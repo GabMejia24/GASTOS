@@ -448,9 +448,9 @@ describe('the mail', () => {
       await openKey(user);
       db.fail('fin_create_ingest_key');
       await user.click(button('Crear la clave'));
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        'La clave pudo haberse creado, y entonces la anterior ya no funciona. Crea otra clave.',
-      );
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('La clave pudo haberse creado. Crea otra clave.');
+      expect(alert).not.toHaveTextContent('anterior');
       expect(screen.queryByRole('textbox', { name: 'Clave' })).not.toBeInTheDocument();
     });
 
@@ -462,6 +462,18 @@ describe('the mail', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('La clave pudo haberse creado');
       // It did exist: creating another says what that does.
       expect(await screen.findByRole('button', { name: 'Crear otra clave' })).toBeInTheDocument();
+      // There was none before this attempt, so none stopped working.
+      expect(screen.getByRole('alert')).not.toHaveTextContent('anterior');
+    });
+
+    it('says that the previous one stopped working when there was one', async () => {
+      const { db, user } = await setup({ mail: { connected: true } });
+      await openKey(user);
+      db.lose('fin_create_ingest_key');
+      await user.click(button('Crear otra clave'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'La clave pudo haberse creado, y entonces la anterior ya no funciona. Crea otra clave.',
+      );
     });
 
     it('says what a refusal says', async () => {
@@ -816,6 +828,43 @@ describe('saving right after coming back', () => {
     expect(button('Guardar')).toBeEnabled();
   });
 
+  const LATE = { code: '', message: 'AbortError: signal is aborted without reason' };
+
+  it('does not ask again when that read ran out of time, so the wait stays short', async () => {
+    const { db, user } = await setup();
+    await editRate(user);
+    await rateElsewhere(db);
+    const held = db.hold('fin_month_summary');
+    db.fail('fin_month_summary', LATE);
+    const before = reads(db);
+    await returnToApp();
+    await user.click(button('Guardar'));
+    await act(async () => held.stop());
+    expect(await screen.findByText(UNCHECKED)).toBeInTheDocument();
+    expect(reads(db)).toBe(before + 1);
+    // Asking again is a new wait, chosen by the user.
+    await user.click(button('Guardar'));
+    expect(await screen.findByText(/Esta tasa cambió/)).toBeInTheDocument();
+    expect(reads(db)).toBe(before + 2);
+  });
+
+  it('does not ask for the rules again when their read ran out of time', async () => {
+    const { db, user } = await setup({ rules: [RULE] });
+    await openRule(user);
+    await changeRule(db);
+    const held = db.hold('fin_rules');
+    db.fail('fin_rules', LATE);
+    const before = sent(db, 'fin_rules').length;
+    await returnToApp();
+    await user.click(button('Guardar'));
+    await act(async () => held.stop());
+    expect(await screen.findByText(UNCHECKED)).toBeInTheDocument();
+    expect(sent(db, 'fin_rules')).toHaveLength(before + 1);
+    await user.click(button('Guardar'));
+    expect(await screen.findByText(/Esta regla cambió/)).toBeInTheDocument();
+    expect(sent(db, 'fin_save_rule')).toHaveLength(1);
+  });
+
   it('does not read again to save when nothing is being read', async () => {
     const { db, user } = await setup();
     await editRate(user);
@@ -915,6 +964,39 @@ describe('right after a save', () => {
     expect(open()).not.toHaveAttribute('aria-disabled');
     await user.click(open());
     expect(field('Monto alto')).toHaveValue('500.00');
+  });
+
+  it('does not edit the old mail settings when reading them again failed', async () => {
+    const { db, user } = await setup();
+    const open = () => within(mail()).getByRole('button', { name: 'Ajustes del correo' });
+    await waitFor(() => expect(open()).toBeEnabled());
+    await user.click(open());
+    await type(user, 'Monto alto', '500');
+    db.fail('fin_settings');
+    await user.click(button('Guardar'));
+    await closed();
+    expect(await screen.findByText('Los ajustes del correo pueden estar desactualizados.')).toBeInTheDocument();
+    expect(open()).toHaveAttribute('aria-disabled', 'true');
+    await user.click(open());
+    expect(dialog()).not.toBeInTheDocument();
+  });
+
+  it('does not open the old rules when reading them again failed', async () => {
+    const { db, user } = await setup({ rules: [{ id: 'r2', contains: 'BANCO DOS', category_id: 'food' }] });
+    const rules = () => section('Reglas');
+    await user.click(await within(rules()).findByRole('button', { name: 'Ver la regla' }));
+    await user.click(button('Añadir regla'));
+    await type(user, 'El comercio contiene', 'mercado');
+    await user.selectOptions(field('Categoría'), 'food');
+    db.fail('fin_rules');
+    await user.click(button('Guardar'));
+    await closed();
+    expect(await screen.findByText('Esta lista de reglas puede estar desactualizada.')).toBeInTheDocument();
+    for (const name of [/^Añadir regla/, /^BANCO DOS/]) {
+      expect(button(name)).toHaveAttribute('aria-disabled', 'true');
+      await user.click(button(name));
+      expect(dialog()).not.toBeInTheDocument();
+    }
   });
 
   it('does not offer the key while the status is old', async () => {
