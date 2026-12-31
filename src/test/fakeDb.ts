@@ -1,5 +1,6 @@
 import type { DataClient } from '@/finance/api';
 import { addMonths, currentDay, currentMonth } from '@/finance/months';
+import { plainText } from '@/finance/text';
 
 /**
  * In-memory stand-in for the database: only the queries and functions the app uses, and
@@ -14,7 +15,7 @@ export type Seed = {
   categories?: Row[];
   accounts?: Row[];
   endings?: Row[];
-  /** What each category spent in a month, by `${month}|${categoryId}`. */
+  /** What each category spent in a month, by `${month}|${categoryId}`; a change of category moves it. */
   spent?: Record<string, number>;
   /** Budgets already written, by the same key. */
   budgets?: Record<string, number>;
@@ -67,7 +68,8 @@ export function createFakeDb(seed: Seed = {}) {
   let keys = 0;
   const balances: Row[] = (seed.balances ?? []).map((row) => ({ ...row }));
   let ids = 0;
-  const movements: Row[] = [...(seed.movements ?? [])];
+  const movements: Row[] = (seed.movements ?? []).map((row) => ({ ...row }));
+  const spentBy: Record<string, number> = { ...seed.spent };
 
   /** Every query and function call, in the order they were sent. */
   const calls: { name: string; args?: Row }[] = [];
@@ -145,9 +147,9 @@ export function createFakeDb(seed: Seed = {}) {
       icon: c.icon,
       archived: c.archived_at !== null,
       budget: latest(budgets.filter((b) => b.category === c.id), month)?.amount ?? 0,
-      spent: seed.spent?.[`${month}|${String(c.id)}`] ?? 0,
+      spent: spentBy[`${month}|${String(c.id)}`] ?? 0,
     })).filter((c) => !c.archived || c.budget > 0 || c.spent !== 0);
-    const loose = seed.spent?.[`${month}|null`];
+    const loose = spentBy[`${month}|null`];
     if (loose !== undefined) {
       categories.push({ id: null, name: 'Sin categoría', icon: 'estrella', archived: false, budget: 0, spent: loose });
     }
@@ -317,6 +319,46 @@ export function createFakeDb(seed: Seed = {}) {
     };
   }
 
+  function movementReviews(month: string, category: string | null) {
+    return categoryMovements(month, category)
+      .map(({ id }) => movements.find((m) => m.id === id)!)
+      .map((m) => ({ id: m.id, review: m.review ?? [], ending: m.ending ?? null, to_ending: null }))
+      .filter((m) => (m.review as string[]).length > 0 || m.ending !== null);
+  }
+
+  function setMovementCategory({ p_movement, p_category, p_always }: Row) {
+    const row = movements.find((m) => m.id === p_movement);
+    if (!row) refuse('not_found');
+    const before = worked(row!);
+    if (!['expense', 'refund', 'debt_payment'].includes(row!.type as string)) refuse('invalid_type');
+    if (p_category !== null) {
+      const chosen = tables.fin_categories!.find((c) => c.id === p_category);
+      if (!chosen) refuse('not_found');
+      if (chosen!.archived_at !== null) refuse('category_archived');
+    }
+    if (p_always && p_category === null) refuse('missing_value');
+    const merchant = String(row!.merchant ?? '').trim().slice(0, 60).trim();
+    // Refused before anything changes, as the transaction would undo it.
+    if (p_always && plainText(merchant).length < 2) refuse('invalid_merchant');
+
+    row!.category_id = p_category;
+    row!.review = ((row!.review ?? []) as string[]).filter((r) => r !== 'category' && r !== 'refund');
+    const after = worked(row!);
+    // Only what the summary was told of is moved between categories.
+    const from = `${before.month}|${String(before.category)}`;
+    if (before.m.status === 'counted' && before.own !== null && from in spentBy) {
+      spentBy[from] = cents(spentBy[from]! - before.own);
+      if (before.category === null && spentBy[from] === 0) delete spentBy[from];
+      const to = `${after.month}|${String(after.category)}`;
+      spentBy[to] = cents((spentBy[to] ?? 0) + before.own);
+    }
+    if (p_always) {
+      const rule = tables.fin_rules!.find((r) => plainText(r.contains as string) === plainText(merchant));
+      if (rule) rule.category_id = p_category;
+      else tables.fin_rules!.push({ id: `rule-${++ids}`, contains: merchant, category_id: p_category });
+    }
+  }
+
   const find = (table: string, id: unknown) => tables[table]!.find((row) => row.id === id)!;
 
   const functions: Record<string, (args: Row) => unknown> = {
@@ -349,6 +391,8 @@ export function createFakeDb(seed: Seed = {}) {
     },
     fin_month_summary: ({ p_month }) => summary(p_month as string),
     fin_category_movements: ({ p_month, p_category }) => categoryMovements(p_month as string, p_category as string | null),
+    fin_movement_reviews: ({ p_month, p_category }) => movementReviews(p_month as string, p_category as string | null),
+    fin_set_movement_category: setMovementCategory,
     fin_month_comparison: ({ p_month }) => comparison(p_month as string),
     fin_month_top: ({ p_month, p_top }) => top(p_month as string, p_top as number),
     // Without a dollar line its balance is not returned.

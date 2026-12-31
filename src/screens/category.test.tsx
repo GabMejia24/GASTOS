@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { createFakeAuth, session } from '@/test/fakeAuth';
+import { errorMessage } from '@/finance/messages';
+import { createFakeAuth, session, sessionFor } from '@/test/fakeAuth';
 import { createFakeDb, type Row, type Seed } from '@/test/fakeDb';
 
 const config = { ok: true, url: 'https://example.supabase.co', key: 'test-key' } as const;
@@ -58,7 +59,7 @@ async function setup(more?: Seed, { path = '/categoria/food', strict = false, pr
   const app = <App config={config} client={auth.client} />;
   render(strict ? <StrictMode>{app}</StrictMode> : app);
   await screen.findByRole('navigation');
-  return { db, user: userEvent.setup() };
+  return { db, auth, user: userEvent.setup() };
 }
 type Db = ReturnType<typeof createFakeDb>;
 
@@ -457,6 +458,244 @@ describe('the sheet of a movement', () => {
     await user.click(button('Cerrar'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(await movement('Colmado Uno')).toHaveFocus();
+  });
+});
+
+describe('changing the category of an expense', () => {
+  const choice = () => within(screen.getByRole('dialog')).getByRole('combobox', { name: 'Categoría' });
+  const always = () => screen.queryByRole('checkbox', { name: 'Usar siempre para este comercio' });
+  const options = () => within(choice()).getAllByRole<HTMLOptionElement>('option');
+  const save = () => button('Guardar');
+  const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  const saves = (db: Db) => db.calls.filter((c) => c.name === 'fin_set_movement_category');
+  const list = () => screen.getByRole('region', { name: 'Gastos' });
+  const rows = () => [...document.querySelectorAll('.movement .name')].map((name) => name.textContent);
+
+  async function openRow(more?: Seed, { merchant = 'Colmado Uno', path = '/categoria/food' } = {}) {
+    const found = await setup(more, { path });
+    await found.user.click(await movement(merchant));
+    return found;
+  }
+
+  it('offers the active categories, with the one it has chosen', async () => {
+    await openRow();
+    expect(options().map((o) => o.textContent)).toEqual(['Comida', 'Transporte']);
+    expect(choice()).toHaveValue('food');
+  });
+
+  it('moves the expense, with the new totals here, in Inicio and in Gráficas', async () => {
+    const { db, user } = await openRow();
+    await user.selectOptions(choice(), 'ride');
+    await user.click(save());
+    await closed();
+    expect(saves(db).map((c) => c.args)).toEqual([
+      { p_movement: 'Colmado Uno', p_category: 'ride', p_always: false },
+    ]);
+    await waitFor(() => expect(rows()).toEqual(['Mercado Tres', 'Cafetería Dos']));
+    expect(screen.getByText('Llevas gastado').parentElement).toHaveTextContent('RD$ 450.00');
+    // The row that had the focus is gone: the list takes it.
+    expect(list()).toHaveFocus();
+
+    await user.click(inicio());
+    expect(main().getByRole('link', { name: /^Transporte/ })).toHaveAccessibleName(/RD\$.100\.00/);
+    expect(main().getByRole('link', { name: /^Comida/ })).toHaveAccessibleName(/RD\$.450\.00/);
+
+    await user.click(within(screen.getByRole('navigation')).getByRole('link', { name: 'Gráficas' }));
+    const ring = await screen.findByRole('region', { name: 'En qué se fue más' });
+    await waitFor(() => expect(ring).toHaveTextContent('Transporte'));
+    expect(ring).toHaveTextContent('100.00');
+  });
+
+  it('gives the focus to its row when it stays where it was', async () => {
+    const { user } = await openRow();
+    await user.click(save());
+    await closed();
+    expect(await movement('Colmado Uno')).toHaveFocus();
+  });
+
+  it('has the switch off on every opening, and saves a rule with it on', async () => {
+    const { db, user } = await openRow();
+    expect(always()).not.toBeChecked();
+    expect(always()).toHaveAccessibleDescription(
+      'Los próximos gastos de este comercio irán a la categoría elegida. Los ya guardados no cambian.',
+    );
+    await user.click(always()!);
+    await user.click(button('Cerrar'));
+    await user.click(await movement('Colmado Uno'));
+    expect(always()).not.toBeChecked();
+
+    await user.selectOptions(choice(), 'ride');
+    await user.click(always()!);
+    await user.click(save());
+    await closed();
+    expect(saves(db)[0]!.args).toMatchObject({ p_category: 'ride', p_always: true });
+    expect((await db.client.from('fin_rules').select('contains, category_id')).data).toEqual([
+      { contains: 'Colmado Uno', category_id: 'ride' },
+    ]);
+  });
+
+  it('has no switch without a merchant', async () => {
+    await openRow({ movements: [row('a', { merchant: '' })] }, { merchant: 'Sin nombre' });
+    expect(choice()).toHaveValue('food');
+    expect(always()).not.toBeInTheDocument();
+  });
+
+  it('shows an archived category, which cannot be chosen anew', async () => {
+    const { db, user } = await openRow(
+      { movements: [row('Viejo', { category_id: 'old' })] },
+      { merchant: 'Viejo', path: '/categoria/old' },
+    );
+    expect(choice()).toHaveValue('old');
+    expect(options().map((o) => [o.textContent, o.disabled])).toEqual([
+      ['Antigua (archivada)', true],
+      ['Comida', false],
+      ['Transporte', false],
+    ]);
+    await user.click(save());
+    expect(screen.getByRole('alert')).toHaveTextContent('Esta categoría está archivada. Elige otra.');
+    expect(choice()).toHaveFocus();
+    expect(saves(db)).toHaveLength(0);
+  });
+
+  it('gives a category to one without, reached from Inicio', async () => {
+    const { db, user } = await setup(
+      { movements: [row('Suelto', { category_id: null })], spent: { [`${JANUARY}|null`]: 100 } },
+      { path: '/' },
+    );
+    await user.click(main().getByRole('link', { name: /^Sin categoría/ }));
+    await user.click(await movement('Suelto'));
+    expect(options()[0]).toHaveTextContent('Sin categoría');
+    expect(options()[0]!.disabled).toBe(true);
+    await user.click(save());
+    expect(screen.getByRole('alert')).toHaveTextContent('Elige una categoría.');
+    expect(saves(db)).toHaveLength(0);
+
+    await user.selectOptions(choice(), 'food');
+    await user.click(save());
+    await closed();
+    expect(await screen.findByText('Este mes no hay gastos en Sin categoría.')).toBeInTheDocument();
+    expect(list()).toHaveFocus();
+    await user.click(inicio());
+    expect(main().queryByRole('link', { name: /^Sin categoría/ })).not.toBeInTheDocument();
+  });
+
+  it('sends one save for a double tap', async () => {
+    const { db, user } = await openRow();
+    await user.selectOptions(choice(), 'ride');
+    const held = db.hold('fin_set_movement_category');
+    const form = save().closest('form')!;
+    await act(async () => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(button('Guardando')).toBeDisabled();
+    await act(async () => held.stop());
+    await closed();
+    expect(saves(db)).toHaveLength(1);
+  });
+
+  it.each([
+    ['moved', (db: Db) => (db.movements[0]!.category_id = 'ride')],
+    ['renamed', (db: Db) => (db.movements[0]!.merchant = 'Otro nombre')],
+  ])('does not save over one %s on another device', async (_, change) => {
+    const { db, user } = await openRow();
+    await user.selectOptions(choice(), 'ride');
+    change(db);
+    await act(async () => void seenAgain());
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Este gasto cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.',
+    );
+    expect(saves(db)).toHaveLength(0);
+  });
+
+  it('saves when the month moved on under the sheet', async () => {
+    const { db, user } = await openRow();
+    await user.selectOptions(choice(), 'ride');
+    vi.setSystemTime(new Date('2027-02-01T08:00:00-04:00'));
+    await act(async () => void seenAgain());
+    await waitFor(() => expect(month()).toHaveTextContent('Febrero de 2027'));
+    await user.click(save());
+    await closed();
+    expect(saves(db)).toHaveLength(1);
+  });
+
+  it('sends nothing once the account changed', async () => {
+    const { db, auth, user } = await openRow();
+    await user.selectOptions(choice(), 'ride');
+    const held = db.hold('fin_category_movements');
+    await act(async () => void seenAgain());
+    await user.click(save());
+    await act(async () => auth.emit('SIGNED_IN', sessionFor('user-b')));
+    await act(async () => held.stop());
+    expect(saves(db)).toHaveLength(0);
+  });
+
+  it.each([
+    ['not_found', 'Eso ya no está. Revisa la pantalla e inténtalo otra vez.'],
+    ['category_archived', 'Esta categoría está archivada. Recupérala para usarla.'],
+    ['invalid_type', 'Este movimiento no lleva categoría.'],
+    ['missing_value', 'Falta un dato para guardar. Revísalo e inténtalo otra vez.'],
+    [
+      'invalid_merchant',
+      'El nombre de este comercio es muy corto para usarlo siempre. Apaga esa opción y guarda solo este gasto.',
+    ],
+  ])('says why the database refused with %s', async (message, said) => {
+    expect(errorMessage({ code: 'P0001', message })).toBe(said);
+    const { db, user } = await openRow();
+    await user.selectOptions(choice(), 'ride');
+    db.fail('fin_set_movement_category', { code: 'P0001', message });
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent(said);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(choice()).toHaveValue('ride');
+  });
+});
+
+describe('why to look at a movement', () => {
+  const reviewed = (review: string[], extra: Row = {}) => ({ movements: [row('Dudoso', { review, ...extra })] });
+  async function openIt(more: Seed, prepare?: (db: Db) => void) {
+    const found = await setup(more, { prepare });
+    await found.user.click(await movement('Dudoso'));
+    return found;
+  }
+
+  it.each([
+    ['category', 'Ninguna regla reconoció el comercio.'],
+    ['refund', 'No se encontró la compra de esta devolución, ni una regla para el comercio.'],
+    ['unknown_destination', 'No se sabe si el dinero fue a una cuenta tuya.'],
+    ['unknown_ending', 'No se reconoció en cuál de tus cuentas fue.'],
+    ['high_amount', 'Es un monto alto.'],
+    ['duplicate', 'Puede estar repetido: se parece a otro ya guardado.'],
+    ['something_new', 'Conviene revisarlo.'],
+  ])('says in words what %s means', async (reason, words) => {
+    await openIt(reviewed([reason]));
+    await waitFor(() => expect(detail('Para revisar')).toHaveTextContent(words));
+  });
+
+  it('gives every reason, and no way to resolve them', async () => {
+    await openIt(reviewed(['duplicate', 'high_amount'], { status: 'held' }));
+    await waitFor(() => expect(detail('Para revisar')!.children).toHaveLength(2));
+    const buttons = within(screen.getByRole('dialog')).getAllByRole('button');
+    expect(buttons.map((b) => b.textContent)).toEqual(['Cerrar', 'Guardar']);
+  });
+
+  it('says nothing for one with nothing to look at', async () => {
+    const { db } = await openIt(reviewed([]));
+    expect(db.calls.find((c) => c.name === 'fin_movement_reviews')!.args).toEqual({
+      p_month: JANUARY,
+      p_category: 'food',
+    });
+    expect(within(screen.getByRole('dialog')).queryByText('Para revisar')).not.toBeInTheDocument();
+  });
+
+  it('keeps the detail working when the reasons cannot be read', async () => {
+    const { db, user } = await openIt(reviewed(['category']), (db) => db.fail('fin_movement_reviews'));
+    expect(screen.getByText('No se pudo comprobar si hay algo que revisar.')).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Categoría' }), 'ride');
+    await user.click(button('Guardar'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(db.movements[0]!.category_id).toBe('ride');
   });
 });
 

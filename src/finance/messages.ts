@@ -25,6 +25,10 @@ const MESSAGES: Record<string, string> = {
   category_required: 'Esta categoría no se puede archivar: ahí van los préstamos.',
   kind_fixed: 'El tipo de cuenta no se puede cambiar. Archívala y crea otra.',
   no_usd_line: 'Esta tarjeta no tiene línea en dólares.',
+  invalid_type: 'Este movimiento no lleva categoría.',
+  missing_value: 'Falta un dato para guardar. Revísalo e inténtalo otra vez.',
+  invalid_merchant:
+    'El nombre de este comercio es muy corto para usarlo siempre. Apaga esa opción y guarda solo este gasto.',
 };
 
 /** Five characters: the database itself answered, so nothing was saved. */

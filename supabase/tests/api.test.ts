@@ -2,7 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createFinanceApi, DEFAULT_MAIL_SETTINGS, type FinanceApi } from '../../src/finance/api.ts';
-import type { AccountInput } from '../../src/finance/types.ts';
+import type { AccountInput, Category } from '../../src/finance/types.ts';
 import { DEV_KEY, DEV_USER, startServer } from './devServer.ts';
 import { SEED_NOW } from './seed.ts';
 
@@ -261,4 +261,15 @@ it('sets a budget and the dollar rate', async () => {
   const summary = await api.summary(MONTH);
   expect(summary.usdRate).toBe(61.2575);
   expect(summary.categories.find((c) => c.id === id)!.budget).toBe(1234.5);
+});
+
+it('changes the category of an expense, makes it the rule of its merchant and reads why to look at it', async () => {
+  const [food, other] = (await api.categories()) as [Category, Category];
+  const [movement] = await api.categoryMovements(MONTH, food.id);
+  // What the seed wrote by hand has nothing to look at.
+  expect(await api.movementReviews(MONTH, food.id)).toEqual([]);
+  await api.setMovementCategory(movement!.id, other.id, true);
+  expect((await api.categoryMovements(MONTH, other.id)).map((m) => m.id)).toContain(movement!.id);
+  expect(await api.rules()).toContainEqual({ id: expect.any(String), contains: movement!.merchant, categoryId: other.id });
+  expect(await api.movementReviews(MONTH, null)).toEqual(expect.any(Array));
 });

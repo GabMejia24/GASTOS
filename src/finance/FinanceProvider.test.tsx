@@ -618,7 +618,7 @@ describe('messages', () => {
     ['category_required', 'Esta categoría no se puede archivar: ahí van los préstamos.'],
     ['kind_fixed', 'El tipo de cuenta no se puede cambiar. Archívala y crea otra.'],
     ['no_usd_line', 'Esta tarjeta no tiene línea en dólares.'],
-    ['missing_value', 'No se pudo guardar. Inténtalo de nuevo en un momento.'],
+    ['invalid_month', 'No se pudo guardar. Inténtalo de nuevo en un momento.'],
     ['constructor', 'No se pudo guardar. Inténtalo de nuevo en un momento.'],
   ])('explains %s', (message, text) => expect(errorMessage({ code: 'P0001', message })).toBe(text));
 

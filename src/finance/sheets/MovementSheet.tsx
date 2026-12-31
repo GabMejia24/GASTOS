@@ -1,8 +1,12 @@
-import type { ReactNode } from 'react';
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { useFinance } from '@/finance/FinanceProvider';
+import { ErrorText, SaveButton } from '@/finance/fields';
 import { formatMoney, formatRate } from '@/finance/money';
 import { fullDate, timeOf } from '@/finance/months';
 import type { Account, CategoryMovement, MovementType } from '@/finance/types';
+import { type Answer, useRead } from '@/finance/useRead';
+import { useSave } from '@/finance/useSave';
+import { useUnchanged } from '@/finance/useUnchanged';
 import { Sheet } from '@/ui/Sheet';
 
 const TYPES: Record<MovementType, string> = { expense: 'Gasto', refund: 'Devolución', debt_payment: 'Pago de deuda' };
@@ -12,6 +16,15 @@ const SOURCES: Record<CategoryMovement['source'], string> = {
   fixed: 'Cobro fijo',
 };
 const NO_RATE = 'Falta la tasa del dólar';
+/** Why the database asks to look at a movement. */
+const REASONS: Record<string, string> = {
+  category: 'Ninguna regla reconoció el comercio.',
+  refund: 'No se encontró la compra de esta devolución, ni una regla para el comercio.',
+  unknown_destination: 'No se sabe si el dinero fue a una cuenta tuya.',
+  unknown_ending: 'No se reconoció en cuál de tus cuentas fue.',
+  high_amount: 'Es un monto alto.',
+  duplicate: 'Puede estar repetido: se parece a otro ya guardado.',
+};
 
 export function accountName(accounts: Account[], id: string | null): string {
   if (id === null) return 'Sin cuenta';
@@ -34,15 +47,69 @@ export function shownAmounts({ type, amount, currency, pesos, ownPesos, held }: 
   };
 }
 
-/** Everything known of one movement. It only shows. */
-export function MovementSheet({ movement, onClose }: { movement: CategoryMovement; onClose: () => void }) {
-  const { accounts } = useFinance();
-  const { merchant, occurredOn, occurredAt, type, currency, usdRate, ownPercent, accountId } = movement;
+type Props = {
+  movement: CategoryMovement;
+  /** The category it is listed in; null for none. */
+  categoryId: string | null;
+  /** The list it was opened from, and as it is now. */
+  movements: CategoryMovement[];
+  current: () => Promise<Answer<CategoryMovement[]> | null>;
+  /** It was saved in another category, so it is leaving the list. */
+  onMoved: () => void;
+  onClose: () => void;
+};
+
+/** Everything known of one movement. Only its category can be changed. */
+export function MovementSheet({ movement, categoryId, movements, current, onMoved, onClose }: Props) {
+  const { accounts, categories, month: onScreen } = useFinance();
+  const { id, merchant, occurredOn, occurredAt, type, currency, usdRate, ownPercent, accountId } = movement;
   const { original, pesos, own, uncounted } = shownAmounts(movement);
   const account = accounts.find((a) => a.id === accountId);
+  const month = `${occurredOn.slice(0, 7)}-01`;
+  const reviews = useRead(`reviews|${month}|${categoryId}`, (api) => api.movementReviews(month, categoryId));
+  const reasons = reviews.data?.find((found) => found.id === id)?.review ?? [];
+
+  const [chosen, setChosen] = useState(categoryId ?? '');
+  /** Off on every opening. */
+  const [always, setAlways] = useState(false);
+  const choice = useRef<HTMLSelectElement>(null);
+  const hint = useId();
+  const { busy, error, setError, save } = useSave();
+  const unchanged = useUnchanged(
+    movements,
+    current,
+    (list) => {
+      const found = list.find((m) => m.id === id);
+      if (found) return found.merchant;
+      // Only the month on screen is read: from another one nothing can be told.
+      return onScreen === month ? null : undefined;
+    },
+    'Este gasto cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.',
+  );
+  const had = categories.find((c) => c.id === categoryId);
+  const active = categories.filter((c) => !c.archived);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    const category = categories.find((c) => c.id === chosen);
+    if (!category || category.archived) {
+      setError(category ? 'Esta categoría está archivada. Elige otra.' : 'Elige una categoría.');
+      choice.current!.focus();
+      return;
+    }
+    void save(
+      (api) => api.setMovementCategory(id, chosen, always),
+      () => {
+        if (chosen !== categoryId) onMoved();
+        onClose();
+      },
+      unchanged,
+    );
+  }
 
   return (
-    <Sheet title={merchant || 'Sin nombre'} onClose={onClose}>
+    <Sheet title={merchant || 'Sin nombre'} busy={busy} onClose={onClose}>
       <dl className="card details">
         <Detail term="Fecha">{fullDate(occurredOn)}</Detail>
         <Detail term="Hora">{occurredAt ? timeOf(occurredAt) : 'Hora desconocida'}</Detail>
@@ -59,10 +126,59 @@ export function MovementSheet({ movement, onClose }: { movement: CategoryMovemen
         <Detail term="Monto en pesos">{pesos ?? NO_RATE}</Detail>
         {ownPercent !== 100 && <Detail term={`Tu parte (${ownPercent} %)`}>{own ?? NO_RATE}</Detail>}
         {uncounted && <Detail term="Sin contar">{uncounted}</Detail>}
+        {reasons.length > 0 && (
+          <Detail term="Para revisar">
+            {reasons.map((reason) => (
+              <span key={reason}>{REASONS[reason] ?? 'Conviene revisarlo.'}</span>
+            ))}
+          </Detail>
+        )}
         <Detail term="Origen">{SOURCES[movement.source]}</Detail>
         {movement.note && <Detail term="Nota">{movement.note}</Detail>}
       </dl>
       {movement.estimated && <p className="note">Monto estimado</p>}
+      {reviews.status === 'failed' && <p className="note">No se pudo comprobar si hay algo que revisar.</p>}
+      <form className="stack" onSubmit={submit}>
+        <label className="field">
+          <span>Categoría</span>
+          <select ref={choice} value={chosen} onChange={(event) => setChosen(event.target.value)}>
+            {/* What it has now and cannot be chosen: none, or one since archived. */}
+            {categoryId === null && (
+              <option value="" disabled>
+                Sin categoría
+              </option>
+            )}
+            {had?.archived && (
+              <option value={had.id} disabled>
+                {had.name} (archivada)
+              </option>
+            )}
+            {active.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {merchant.trim() && (
+          <>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={always}
+                aria-describedby={hint}
+                onChange={(event) => setAlways(event.target.checked)}
+              />
+              Usar siempre para este comercio
+            </label>
+            <p id={hint} className="muted hint">
+              Los próximos gastos de este comercio irán a la categoría elegida. Los ya guardados no cambian.
+            </p>
+          </>
+        )}
+        <ErrorText>{error}</ErrorText>
+        <SaveButton busy={busy}>Guardar</SaveButton>
+      </form>
     </Sheet>
   );
 }

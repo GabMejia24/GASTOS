@@ -98,6 +98,9 @@ export type MonthTop = {
   top: { id: string | null; name: string; icon: string; spent: number }[];
 };
 
+/** Why to look at a movement; empty when there is nothing to. */
+export type MovementReview = { id: string; review: string[] };
+
 /** How a change or a read asked for by the user ended. */
 export type Result = { ok: true } | { ok: false; message: string };
 

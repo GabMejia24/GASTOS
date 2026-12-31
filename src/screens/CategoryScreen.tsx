@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router';
 import { BudgetBar } from '@/finance/BudgetBar';
 import { useFinance } from '@/finance/FinanceProvider';
@@ -97,6 +97,14 @@ function List({ month, categoryId, name }: { month: string; categoryId: string |
   const fresh = data?.find((movement) => movement.id === open?.id);
   if (fresh && fresh !== open) setOpen(fresh);
   const region = useRef<HTMLElement>(null);
+  /** The movement saved in another category, until the list is without it. */
+  const moved = useRef<string | null>(null);
+  // Its row had the focus, or was to get it back: the list takes it instead of nothing.
+  useLayoutEffect(() => {
+    if (!moved.current || open || data?.some((movement) => movement.id === moved.current)) return;
+    moved.current = null;
+    if (document.activeElement === document.body) region.current!.focus({ preventScroll: true });
+  }, [data, open]);
 
   return (
     <section ref={region} className="list" aria-label="Gastos" tabIndex={-1}>
@@ -119,7 +127,16 @@ function List({ month, categoryId, name }: { month: string; categoryId: string |
             </div>
           ))
         ))}
-      {open && <MovementSheet movement={open} onClose={() => setOpen(null)} />}
+      {open && (
+        <MovementSheet
+          movement={open}
+          categoryId={categoryId}
+          movements={data ?? []}
+          current={read.current}
+          onMoved={() => (moved.current = open.id)}
+          onClose={() => setOpen(null)}
+        />
+      )}
     </section>
   );
 }

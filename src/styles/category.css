@@ -128,6 +128,11 @@ button.movement:active {
   display: block;
 }
 
+/* The category, under what is only shown. */
+.details ~ .stack {
+  margin-top: 16px;
+}
+
 /* A row of Inicio is a link to its category. */
 a.budget {
   color: inherit;

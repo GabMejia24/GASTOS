@@ -14,6 +14,7 @@ import type {
   MonthComparison,
   MonthSummary,
   MonthTop,
+  MovementReview,
   Rule,
 } from '@/finance/types';
 
@@ -33,6 +34,8 @@ export interface FinanceReader {
   nextRateMonth(month: string): Promise<string | null>;
   /** The movements of a month that make up a category, newest first; null gathers what has none. */
   categoryMovements(month: string, categoryId: string | null): Promise<CategoryMovement[]>;
+  /** Why to look at the movements `categoryMovements` lists; those without anything to say may be missing. */
+  movementReviews(month: string, categoryId: string | null): Promise<MovementReview[]>;
   comparison(month: string): Promise<MonthComparison>;
   /** The `count` categories where most was spent, from 1 to 20. */
   top(month: string, count: number): Promise<MonthTop>;
@@ -50,6 +53,8 @@ export interface FinanceApi extends FinanceReader {
   setBalance(accountId: string, currency: Currency, amount: string): Promise<void>;
   setBudget(categoryId: string, month: string, amount: string): Promise<void>;
   setRate(month: string, rate: string): Promise<void>;
+  /** `always` also makes it the rule of its merchant, for the notices still to come. */
+  setMovementCategory(id: string, categoryId: string, always: boolean): Promise<void>;
   saveRule(rule: { id: string | null; contains: string; categoryId: string }): Promise<void>;
   deleteRule(id: string): Promise<void>;
   saveSettings(settings: MailSettingsInput): Promise<void>;
@@ -210,6 +215,13 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
       );
     },
 
+    async movementReviews(month, categoryId) {
+      const found = await rows<MovementReview>(
+        client.rpc('fin_movement_reviews', { p_month: month, p_category: categoryId }),
+      );
+      return found.map(({ id, review }) => ({ id, review }));
+    },
+
     async comparison(month) {
       const { through_day, current_total, previous_total, previous_full_total, missing_rate, ...rest } = (await send(
         client.rpc('fin_month_comparison', { p_month: month }),
@@ -255,6 +267,8 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
       return { ...rest, lastReadAt: last_read_at, lastEmailAt: last_email_at };
     },
 
+    setMovementCategory: (id, categoryId, always) =>
+      call('fin_set_movement_category', { p_movement: id, p_category: categoryId, p_always: always }),
     saveRule: ({ id, contains, categoryId }) =>
       call('fin_save_rule', { p_id: id, p_contains: contains, p_category: categoryId }),
     deleteRule: (id) => call('fin_delete_rule', { p_id: id }),
