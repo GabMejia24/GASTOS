@@ -196,6 +196,15 @@
   transform: none;
 }
 
+/* The notices not understood, above the rest of the mail. */
+.unread {
+  margin-bottom: 12px;
+}
+
+.unread ul {
+  padding-left: 1.2rem;
+}
+
 /* It takes no room until there is something to say. */
 .found:empty {
   position: absolute;

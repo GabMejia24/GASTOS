@@ -3,21 +3,32 @@ import { momentOf } from '@/finance/months';
 import type { MailStatus } from '@/finance/types';
 import { useMailStatus } from '@/finance/useMailStatus';
 
-/** Warns when expenses may be missing because the mail is not coming in. */
+/** Warns when expenses may be missing: the mail is not coming in, or a notice was not understood. */
 export function MailNotice() {
   const { data, stale } = useMailStatus();
   // An old warning may no longer be true: without a current answer, nothing is said.
-  if (!data?.connected || stale) return null;
-  const words = warning(data);
-  if (!words) return null;
+  if (!data || stale) return null;
+  const words = data.connected ? warning(data) : '';
 
   return (
-    <p className="card home-notice">
-      {words}{' '}
-      <Link className="link" to="/ajustes">
-        Revisar en Ajustes
-      </Link>
-    </p>
+    <>
+      {words && (
+        <p className="card home-notice">
+          {words}{' '}
+          <Link className="link" to="/ajustes">
+            Revisar en Ajustes
+          </Link>
+        </p>
+      )}
+      {data.unreadRecent && (
+        <p className="card home-notice">
+          Llegaron avisos de tus bancos que la app no entendió.{' '}
+          <Link className="link" to="/ajustes">
+            Ver cuáles en Ajustes
+          </Link>
+        </p>
+      )}
+    </>
   );
 }
 

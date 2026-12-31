@@ -296,6 +296,60 @@ describe('the ingest key', () => {
   });
 });
 
+const NONE_UNREAD = { unread_total: 0, unread_recent: false, unread: [] };
+
+describe('the notices not understood, in fin_mail_status', () => {
+  type Status = { unread_total: number; unread_recent: boolean; unread: { bank: string; received_at: string }[] };
+  const status = (db: PGlite, actor = a) => call<Status>(db, 'fin_mail_status()', [], actor);
+  let sent = 0;
+  /** A notice that arrived this long before the pinned "now". */
+  const email = (db: PGlite, days: number, over: Record<string, unknown> = {}) =>
+    insert(db, 'fin_emails', {
+      user_id: USER_A,
+      email_id: `aviso-${++sent}`,
+      position: 0,
+      bank: 'Banco Uno',
+      received_at: new Date(Date.parse('2027-01-15T12:00:00Z') - days * 86_400_000).toISOString(),
+      state: 'unread',
+      ...over,
+    });
+
+  it('counts those of the last 30 days, with the bank and the arrival only', async () => {
+    const { db } = context();
+    await email(db, 29, { bank: 'Banco Dos' });
+    await email(db, 31);
+    await email(db, 1, { state: 'skipped' });
+    const found = await status(db);
+    expect(found.unread_total).toBe(1);
+    expect(found.unread).toEqual([{ bank: 'Banco Dos', received_at: expect.any(String) }]);
+    expect(new Date(found.unread[0]!.received_at).toISOString()).toBe('2026-12-17T12:00:00.000Z');
+    expect(found.unread_recent).toBe(false);
+  });
+
+  it.each([
+    [7, true],
+    [7.01, false],
+  ])('says whether any arrived in the last 7 days: %s days ago is %s', async (days, recent) => {
+    const { db } = context();
+    await email(db, days);
+    expect((await status(db)).unread_recent).toBe(recent);
+  });
+
+  it('gives the 20 most recent and the total of them all', async () => {
+    const { db } = context();
+    for (let days = 0; days < 23; days++) await email(db, days, { bank: `Banco ${days}` });
+    const found = await status(db);
+    expect(found.unread_total).toBe(23);
+    expect(found.unread.map((n) => n.bank)).toEqual(Array.from({ length: 20 }, (_, i) => `Banco ${i}`));
+  });
+
+  it('shows none of another account', async () => {
+    const { db } = context();
+    await email(db, 1);
+    expect(await status(db, b)).toMatchObject(NONE_UNREAD);
+  });
+});
+
 describe('fin_mail_status', () => {
   const status = (db: PGlite, actor = a) => call<Record<string, unknown>>(db, 'fin_mail_status()', [], actor);
   /** A moment this long before the pinned "now". */
@@ -309,7 +363,7 @@ describe('fin_mail_status', () => {
 
   it('is all false without a key, however old the readings', async () => {
     const { db } = context();
-    const off = { connected: false, late: false, silent: false };
+    const off = { connected: false, late: false, silent: false, ...NONE_UNREAD };
     expect(await status(db)).toEqual({ ...off, last_read_at: null, last_email_at: null });
     await reading(db, ago(100), ago(100));
     const result = await status(db);
@@ -327,6 +381,7 @@ describe('fin_mail_status', () => {
       connected: true,
       late,
       silent: false,
+      ...NONE_UNREAD,
       last_read_at: null,
       last_email_at: null,
     });
@@ -376,6 +431,7 @@ describe('fin_mail_status', () => {
       connected: false,
       late: false,
       silent: false,
+      ...NONE_UNREAD,
       last_read_at: null,
       last_email_at: null,
     });

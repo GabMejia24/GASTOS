@@ -773,6 +773,55 @@ begin
 end
 $$;
 
+-- Late: more than 3 hours without a reading. Silent: more than 48 without an
+-- email. Both count from the key while that is later, so a new one has its time.
+-- Unread: the notices of the last 30 days that were not understood; of the 20
+-- latest, only the bank and the arrival.
+create function public.fin_mail_status()
+returns jsonb
+language plpgsql stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid := auth.uid();
+begin
+  if v_user is null then
+    raise exception 'not_found';
+  end if;
+
+  return (
+    with unread as (
+      select e.bank, e.received_at, e.email_id, e.position
+        from public.fin_emails e
+       where e.user_id = v_user
+         and e.state = 'unread'
+         and e.received_at >= public.fin_now() - interval '30 days'
+    )
+    select jsonb_build_object(
+             'connected', k.user_id is not null,
+             'last_read_at', r.last_read_at,
+             'last_email_at', r.last_email_at,
+             -- greatest skips the null of what never happened.
+             'late', k.user_id is not null
+               and public.fin_now() - greatest(r.last_read_at, k.created_at) > interval '3 hours',
+             'silent', k.user_id is not null
+               and public.fin_now() - greatest(r.last_email_at, k.created_at) > interval '48 hours',
+             'unread_total', (select count(*) from unread),
+             'unread_recent', exists (
+               select 1 from unread n where n.received_at >= public.fin_now() - interval '7 days'),
+             'unread', (
+               select coalesce(jsonb_agg(
+                        jsonb_build_object('bank', n.bank, 'received_at', n.received_at)
+                        order by n.received_at desc, n.email_id, n.position), '[]')
+                 from (select * from unread x
+                        order by x.received_at desc, x.email_id, x.position limit 20) n))
+      from (values (v_user)) u (id)
+      left join public.fin_ingest_keys k on k.user_id = u.id
+      left join public.fin_readings r on r.user_id = u.id);
+end
+$$;
+
 -- What there is to show of the movements fin_category_movements lists: why to
 -- look at them, and the endings their notices named.
 create function public.fin_movement_reviews(p_month date, p_category uuid)
@@ -842,11 +891,13 @@ revoke all on function
   public.fin_ingest_movement(uuid, text, text, timestamptz, jsonb),
   public.fin_ingest(text, jsonb),
   public.fin_set_movement_category(uuid, uuid, boolean),
+  public.fin_mail_status(),
   public.fin_movement_reviews(date, uuid)
 from public, anon, authenticated, service_role;
 
 grant execute on function
   public.fin_set_movement_category(uuid, uuid, boolean),
+  public.fin_mail_status(),
   public.fin_movement_reviews(date, uuid)
 to authenticated;
 

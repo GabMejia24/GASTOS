@@ -372,6 +372,49 @@ describe('the mail', () => {
     expect(await within(mail()).findByText(NOT_CONNECTED)).toBeInTheDocument();
   });
 
+  const unreadList = () => within(mail()).queryByRole('list', { name: 'Avisos sin entender' });
+  const notices = [
+    { bank: 'Banco Uno', received_at: '2027-01-18T15:45:00-04:00' },
+    { bank: 'Desconocido', received_at: '2027-01-17T09:05:00-04:00' },
+  ];
+
+  it('lists the notices not understood, with bank and date', async () => {
+    await setup(connected({ unread_total: 2, unread: notices }));
+    await within(mail()).findByRole('list', { name: 'Avisos sin entender' });
+    const rows = within(unreadList()!).getAllByRole('listitem').map((row) => plain(row.textContent!));
+    expect(rows).toEqual([
+      'Banco Uno · Lunes 18 de enero de 2027, 3:45 p. m.',
+      'Banco desconocido · Domingo 17 de enero de 2027, 9:05 a. m.',
+    ]);
+    expect(
+      within(mail()).getByText(
+        'La app no entendió 2 avisos de los últimos 30 días. No están en tus totales: busca esos correos y revísalos.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(mail()).queryByText(/más recientes/)).not.toBeInTheDocument();
+  });
+
+  it('speaks of one in singular, also when not connected', async () => {
+    await setup({ mail: { unread_total: 1, unread: [notices[0]] } });
+    expect(
+      await within(mail()).findByText(
+        'La app no entendió 1 aviso de los últimos 30 días. No está en tus totales: busca ese correo y revísalo.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('says when not all of them are listed', async () => {
+    await setup(connected({ unread_total: 25, unread: notices }));
+    expect(await within(mail()).findByText('Se muestran los 2 más recientes.')).toBeInTheDocument();
+  });
+
+  it('says nothing of notices when all were understood', async () => {
+    await setup(connected());
+    await within(mail()).findByText(/Última lectura/);
+    expect(unreadList()).not.toBeInTheDocument();
+    expect(within(mail()).queryByText(/no entendió/)).not.toBeInTheDocument();
+  });
+
   describe('the key', () => {
     const openKey = async (user: User) => user.click(await within(mail()).findByRole('button', { name: 'Crear clave' }));
     const keyField = () => screen.getByRole('textbox', { name: 'Clave' });

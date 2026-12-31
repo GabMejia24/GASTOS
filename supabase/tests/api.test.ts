@@ -214,6 +214,9 @@ it('keeps the key, the settings and the rules of the mail', async () => {
     lastEmailAt: null,
     late: false,
     silent: false,
+    unreadTotal: 0,
+    unreadRecent: false,
+    unread: [],
   });
   expect(await api.mailSettings()).toEqual(DEFAULT_MAIL_SETTINGS);
 

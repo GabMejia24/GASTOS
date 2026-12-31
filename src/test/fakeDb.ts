@@ -64,7 +64,7 @@ export function createFakeDb(seed: Seed = {}) {
   tables.fin_rates = rates;
   tables.fin_rules = (seed.rules ?? []).map((row) => ({ ...row }));
   tables.fin_settings = seed.settings ? [{ ...seed.settings }] : [];
-  const mail: Row = { connected: false, last_read_at: null, last_email_at: null, late: false, silent: false, ...seed.mail };
+  const mail: Row = { connected: false, last_read_at: null, last_email_at: null, late: false, silent: false, unread_total: 0, unread_recent: false, unread: [], ...seed.mail };
   let keys = 0;
   const balances: Row[] = (seed.balances ?? []).map((row) => ({ ...row }));
   let ids = 0;

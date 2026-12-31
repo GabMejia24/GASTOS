@@ -116,6 +116,9 @@ type SettingsRow = { payroll_amount: number | null; high_amount: number; holder_
 type StatusRow = Pick<MailStatus, 'connected' | 'late' | 'silent'> & {
   last_read_at: string | null;
   last_email_at: string | null;
+  unread_total: number;
+  unread_recent: boolean;
+  unread: { bank: string; received_at: string }[];
 };
 type TopRow = Pick<MonthTop, 'refunds' | 'others' | 'top'> & { total_positive: number; others_count: number };
 
@@ -263,8 +266,17 @@ export function createFinanceApi(client: DataClient, alive: () => boolean = () =
     },
 
     async mailStatus() {
-      const { last_read_at, last_email_at, ...rest } = (await send(client.rpc('fin_mail_status'))) as StatusRow;
-      return { ...rest, lastReadAt: last_read_at, lastEmailAt: last_email_at };
+      const { last_read_at, last_email_at, unread_total, unread_recent, unread, ...rest } = (await send(
+        client.rpc('fin_mail_status'),
+      )) as StatusRow;
+      return {
+        ...rest,
+        lastReadAt: last_read_at,
+        lastEmailAt: last_email_at,
+        unreadTotal: unread_total,
+        unreadRecent: unread_recent,
+        unread: unread.map(({ bank, received_at }) => ({ bank, receivedAt: received_at })),
+      };
     },
 
     setMovementCategory: (id, categoryId, always) =>

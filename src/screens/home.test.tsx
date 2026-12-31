@@ -418,6 +418,21 @@ describe('the mail warning', () => {
     expect(notice()).toBeUndefined();
   });
 
+  const UNREAD = 'Llegaron avisos de tus bancos que la app no entendió.';
+
+  it.each([true, false])('says that some notices were not understood, connected: %s', async (connected) => {
+    const { user } = await setup(mail({ connected, unread_recent: true }));
+    const words = await screen.findByText(UNREAD, { exact: false });
+    await user.click(within(words).getByRole('link', { name: 'Ver cuáles en Ajustes' }));
+    expect(window.location.pathname).toBe('/ajustes');
+  });
+
+  it('says nothing of older notices', async () => {
+    const { db } = await setup(mail({ unread_total: 3, unread_recent: false }));
+    await waitFor(() => expect(db.names()).toContain('fin_mail_status'));
+    expect(screen.queryByText(UNREAD, { exact: false })).not.toBeInTheDocument();
+  });
+
   it('says nothing when the status cannot be loaded', async () => {
     const db = createFakeDb(seed(mail({ late: true })));
     db.fail('fin_mail_status');

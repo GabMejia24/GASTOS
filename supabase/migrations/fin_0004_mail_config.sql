@@ -220,42 +220,12 @@ begin
 end
 $$;
 
--- Late: more than 3 hours without a reading. Silent: more than 48 without an
--- email. Both count from the key while that is later, so a new one has its time.
-create function public.fin_mail_status()
-returns jsonb
-language plpgsql stable
-security definer
-set search_path = ''
-as $$
-declare
-  v_user uuid := auth.uid();
-begin
-  if v_user is null then
-    raise exception 'not_found';
-  end if;
-
-  return (
-    select jsonb_build_object(
-             'connected', k.user_id is not null,
-             'last_read_at', r.last_read_at,
-             'last_email_at', r.last_email_at,
-             -- greatest skips the null of what never happened.
-             'late', k.user_id is not null
-               and public.fin_now() - greatest(r.last_read_at, k.created_at) > interval '3 hours',
-             'silent', k.user_id is not null
-               and public.fin_now() - greatest(r.last_email_at, k.created_at) > interval '48 hours')
-      from (values (v_user)) u (id)
-      left join public.fin_ingest_keys k on k.user_id = u.id
-      left join public.fin_readings r on r.user_id = u.id);
-end
-$$;
-
 -- ---------------------------------------------------------------------------
 -- Access
 --
 -- As before, everything is revoked first. The client reads its rules and its
--- settings; the key and the readings only through fin_mail_status. The server,
+-- settings; the key and the readings only through fin_mail_status, of the next
+-- migration. The server,
 -- which receives the mail, reads all four and runs only the helpers.
 -- ---------------------------------------------------------------------------
 
@@ -286,8 +256,7 @@ revoke all on function
   public.fin_delete_rule(uuid),
   public.fin_save_settings(numeric, numeric, text, boolean),
   public.fin_create_ingest_key(),
-  public.fin_revoke_ingest_key(),
-  public.fin_mail_status()
+  public.fin_revoke_ingest_key()
 from public, anon, authenticated, service_role;
 
 grant execute on function
@@ -295,8 +264,7 @@ grant execute on function
   public.fin_delete_rule(uuid),
   public.fin_save_settings(numeric, numeric, text, boolean),
   public.fin_create_ingest_key(),
-  public.fin_revoke_ingest_key(),
-  public.fin_mail_status()
+  public.fin_revoke_ingest_key()
 to authenticated;
 
 grant execute on function

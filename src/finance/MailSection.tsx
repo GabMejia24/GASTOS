@@ -47,6 +47,7 @@ export function MailSection() {
         what="ajustes del correo"
         region={region}
       />
+      {found && found.unreadTotal > 0 && <Unread status={found} />}
       <div className="card stack mail">
         {found && (
           <>
@@ -105,6 +106,29 @@ function Status({ status }: { status: MailStatus }) {
         <p>Todavía no ha llegado ningún aviso de un banco.</p>
       )}
     </>
+  );
+}
+
+/** The notices the app could not read: the only trace of that money is the email itself. */
+function Unread({ status }: { status: MailStatus }) {
+  const { unreadTotal: total, unread } = status;
+  return (
+    <div className="card unread">
+      <p>
+        {total === 1
+          ? 'La app no entendió 1 aviso de los últimos 30 días. No está en tus totales: busca ese correo y revísalo.'
+          : `La app no entendió ${total} avisos de los últimos 30 días. No están en tus totales: busca esos correos y revísalos.`}
+      </p>
+      <ul aria-label="Avisos sin entender">
+        {unread.map(({ bank, receivedAt }, i) => (
+          // Two notices of one bank may have arrived at the same moment.
+          <li key={i}>
+            {bank && bank !== 'Desconocido' ? bank : 'Banco desconocido'} · {fullMoment(receivedAt)}
+          </li>
+        ))}
+      </ul>
+      {total > unread.length && <p className="muted">Se muestran los {unread.length} más recientes.</p>}
+    </div>
   );
 }
 

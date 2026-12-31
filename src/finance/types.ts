@@ -113,6 +113,12 @@ export type MailStatus = {
   late: boolean;
   /** Too long without a notice from any bank. */
   silent: boolean;
+  /** Notices of the last 30 days that were not understood, so they are in no total. */
+  unreadTotal: number;
+  /** Any of them arrived in the last 7 days. */
+  unreadRecent: boolean;
+  /** The latest of them, newest first. */
+  unread: { bank: string; receivedAt: string }[];
 };
 
 export type MailSettings = {
