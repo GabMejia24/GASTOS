@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import { useIngestAddress } from '@/finance/ingestAddress';
 import { SETTINGS_FAILED, SETTINGS_STALE, STATUS_FAILED, STATUS_STALE } from '@/finance/messages';
 import { fullMoment, timeAgo } from '@/finance/months';
 import { ReadNotice } from '@/finance/ReadNotice';
@@ -94,8 +95,22 @@ export function MailSection() {
 
 function Status({ status }: { status: MailStatus }) {
   const { connected, lastReadAt, lastEmailAt } = status;
+  const address = useIngestAddress();
   if (!connected) return <p>Sin conectar. Los gastos de tus correos todavía no entran en la app.</p>;
-  if (!lastReadAt) return <p>Conectado. Esperando la primera lectura.</p>;
+  const script = (
+    <div>
+      <p className="muted">Dirección para el script (GASTOS_URL):</p>
+      <p className="address">{address}</p>
+    </div>
+  );
+  if (!lastReadAt) {
+    return (
+      <>
+        <p>Conectado. Esperando la primera lectura.</p>
+        {script}
+      </>
+    );
+  }
 
   return (
     <>
@@ -105,6 +120,7 @@ function Status({ status }: { status: MailStatus }) {
       ) : (
         <p>Todavía no ha llegado ningún aviso de un banco.</p>
       )}
+      {script}
     </>
   );
 }

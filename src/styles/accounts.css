@@ -223,6 +223,11 @@
   resize: none;
 }
 
+/* The address has no spaces either. */
+.address {
+  word-break: break-all;
+}
+
 /* A sentence that goes with the control above it. */
 .stack > .hint {
   margin-top: -8px;

@@ -8,6 +8,7 @@ import { SignInScreen } from '@/auth/SignInScreen';
 import { authStorageKey } from '@/auth/storageKey';
 import type { DataClient } from '@/finance/api';
 import { FinanceProvider } from '@/finance/FinanceProvider';
+import { IngestAddress, ingestAddress } from '@/finance/ingestAddress';
 import type { Config } from '@/lib/config';
 import { AccountsScreen } from '@/screens/AccountsScreen';
 import { CategoryScreen } from '@/screens/CategoryScreen';
@@ -39,9 +40,11 @@ function ConnectedApp({ url, client, link, sessions, allowSignup = false }: Conn
 
   return (
     <AuthProvider client={client} recoveryLink={link?.recovery} failedLink={link?.error} sessions={guard}>
-      <BrowserRouter basename={import.meta.env.BASE_URL}>
-        <Screens client={client} allowSignup={allowSignup} />
-      </BrowserRouter>
+      <IngestAddress value={ingestAddress(url)}>
+        <BrowserRouter basename={import.meta.env.BASE_URL}>
+          <Screens client={client} allowSignup={allowSignup} />
+        </BrowserRouter>
+      </IngestAddress>
     </AuthProvider>
   );
 }

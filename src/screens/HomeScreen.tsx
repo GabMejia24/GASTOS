@@ -9,6 +9,7 @@ import { MonthNav } from '@/finance/MonthNav';
 import { daysLeft } from '@/finance/months';
 import type { CategoryMonth, MonthSummary } from '@/finance/types';
 import { Start } from '@/finance/Start';
+import { useRead } from '@/finance/useRead';
 import { Screen } from '@/screens/Screen';
 import { iconName } from '@/ui/iconName';
 import { Icon } from '@/ui/icons';
@@ -29,11 +30,7 @@ function Month() {
       <Figure month={month} summary={summary} />
       <MailNotice />
       {missingRate && <MissingRate />}
-      {held > 0 && (
-        <p className="card home-notice">
-          {held} {held === 1 ? 'movimiento' : 'movimientos'} sin contar
-        </p>
-      )}
+      {held > 0 && <Uncounted month={month} held={held} />}
       {summary.categories.length > 0 && (
         <ul className="budgets">
           {summary.categories.map((category) => (
@@ -44,6 +41,30 @@ function Month() {
         </ul>
       )}
     </>
+  );
+}
+
+/**
+ * What is not being counted. One without a category has no row below unless something counted
+ * shares its lack, so it is reached from here.
+ */
+function Uncounted({ month, held }: { month: string; held: number }) {
+  const read = useRead(`movements|${month}|null`, (api) => api.categoryMovements(month, null), { keep: true });
+  // Left out only when it is known that there is nothing there.
+  const link = read.status === 'failed' || read.stale || (read.data?.length ?? 0) > 0;
+
+  return (
+    <p className="card home-notice">
+      {held} {held === 1 ? 'movimiento' : 'movimientos'} sin contar
+      {link && (
+        <>
+          {' '}
+          <Link className="link" to={categoryPath(null)}>
+            Ver los que no tienen categoría
+          </Link>
+        </>
+      )}
+    </p>
   );
 }
 

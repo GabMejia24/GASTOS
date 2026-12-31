@@ -415,6 +415,20 @@ describe('the mail', () => {
     expect(within(mail()).queryByText(/no entendió/)).not.toBeInTheDocument();
   });
 
+  const ADDRESS = 'https://example.supabase.co/functions/v1/finance-ingest';
+
+  it('shows the address for the script once connected', async () => {
+    await setup(connected());
+    expect(await within(mail()).findByText(ADDRESS)).toBeInTheDocument();
+    expect(within(mail()).getByText(/GASTOS_URL/)).toBeInTheDocument();
+  });
+
+  it('has no address to show before there is a key', async () => {
+    await setup();
+    await within(mail()).findByText(NOT_CONNECTED);
+    expect(within(mail()).queryByText(ADDRESS)).not.toBeInTheDocument();
+  });
+
   describe('the key', () => {
     const openKey = async (user: User) => user.click(await within(mail()).findByRole('button', { name: 'Crear clave' }));
     const keyField = () => screen.getByRole('textbox', { name: 'Clave' });
@@ -463,6 +477,37 @@ describe('the mail', () => {
       await user.click(button('Copiar clave'));
       expect(await navigator.clipboard.readText()).toBe('clave-inventada-1');
       expect(screen.getByText('Clave copiada.')).toBeInTheDocument();
+    });
+
+    it('gives the address beside it, with the names of both properties of the script', async () => {
+      const { user } = await setup();
+      await create(user);
+      const sheet = within(dialog()!);
+      const address = sheet.getByRole('textbox', { name: 'Dirección para el script' });
+      expect(address).toHaveValue(ADDRESS);
+      expect(address).toHaveAttribute('readonly');
+      expect(keyField()).toHaveAccessibleDescription(/GASTOS_CLAVE/);
+      expect(address).toHaveAccessibleDescription(/GASTOS_URL/);
+
+      await user.click(button('Copiar dirección'));
+      expect(await navigator.clipboard.readText()).toBe(ADDRESS);
+      expect(sheet.getByText('Dirección copiada.')).toBeInTheDocument();
+      await user.click(button('Copiar clave'));
+      expect(await navigator.clipboard.readText()).toBe('clave-inventada-1');
+      expect(sheet.getByText('Clave copiada.')).toBeInTheDocument();
+      expect(sheet.queryByText('Dirección copiada.')).not.toBeInTheDocument();
+    });
+
+    it('says when the address cannot be copied and leaves it selected', async () => {
+      const { user } = await setup();
+      await create(user);
+      vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+      await user.click(button('Copiar dirección'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'No se pudo copiar. Selecciona la dirección y cópiala a mano.',
+      );
+      const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Dirección para el script' });
+      expect(box.selectionEnd - box.selectionStart).toBe(ADDRESS.length);
     });
 
     it('says when copying fails and leaves it selected', async () => {

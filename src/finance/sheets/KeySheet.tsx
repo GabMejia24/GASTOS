@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorText } from '@/finance/fields';
+import { useIngestAddress } from '@/finance/ingestAddress';
 import { UNKNOWN_OUTCOME } from '@/finance/messages';
 import type { MailStatus } from '@/finance/types';
 import type { Answer } from '@/finance/useRead';
@@ -7,7 +8,11 @@ import { useSave } from '@/finance/useSave';
 import { UNCHECKED } from '@/finance/useUnchanged';
 import { Sheet } from '@/ui/Sheet';
 
-const NOT_COPIED = 'No se pudo copiar. Selecciona la clave y cópiala a mano.';
+/** What each of the two boxes holds, and what is said after copying it. */
+const COPY = {
+  key: { done: 'Clave copiada.', failed: 'No se pudo copiar. Selecciona la clave y cópiala a mano.' },
+  address: { done: 'Dirección copiada.', failed: 'No se pudo copiar. Selecciona la dirección y cópiala a mano.' },
+};
 const maybeCreated = (replaced: boolean) =>
   replaced
     ? 'La clave pudo haberse creado, y entonces la anterior ya no funciona. Crea otra clave.'
@@ -27,9 +32,13 @@ type Props = {
  */
 export function CreateKeySheet({ replaces, current, onClose }: Props) {
   const [key, setKey] = useState('');
-  /** Null until copying was tried. */
-  const [copied, setCopied] = useState<boolean | null>(null);
+  /** The last copy tried; null until one. */
+  const [copied, setCopied] = useState<{ what: keyof typeof COPY; ok: boolean } | null>(null);
+  const address = useIngestAddress();
   const box = useRef<HTMLTextAreaElement>(null);
+  const addressBox = useRef<HTMLTextAreaElement>(null);
+  const keyName = useId();
+  const addressName = useId();
   const { busy, error, save } = useSave();
   const advice = useId();
   /** `replaces` as it was when creating: a lost answer is followed by a read that may find the new key. */
@@ -47,14 +56,15 @@ export function CreateKeySheet({ replaces, current, onClose }: Props) {
     if (key) box.current!.focus();
   }, [key]);
 
-  async function copy() {
+  async function copy(what: keyof typeof COPY) {
+    const from = what === 'key' ? box : addressBox;
     try {
-      await navigator.clipboard.writeText(key);
-      setCopied(true);
+      await navigator.clipboard.writeText(what === 'key' ? key : address);
+      setCopied({ what, ok: true });
     } catch {
-      setCopied(false);
-      box.current?.focus();
-      box.current?.select();
+      setCopied({ what, ok: false });
+      from.current?.focus();
+      from.current?.select();
     }
   }
 
@@ -67,11 +77,12 @@ export function CreateKeySheet({ replaces, current, onClose }: Props) {
               Pégala solo en el script. Nunca la escribas en un chat ni se la mandes a nadie. Al cerrar, no se puede
               volver a ver.
             </p>
+            <p id={keyName}>La clave va en la propiedad GASTOS_CLAVE del script:</p>
             <textarea
               ref={box}
               className="field secret"
               aria-label="Clave"
-              aria-describedby={advice}
+              aria-describedby={`${advice} ${keyName}`}
               value={key}
               readOnly
               rows={3}
@@ -81,11 +92,26 @@ export function CreateKeySheet({ replaces, current, onClose }: Props) {
               data-secret
               onFocus={(event) => event.currentTarget.select()}
             />
-            <button className="button large" type="button" onClick={() => void copy()}>
+            <button className="button large" type="button" onClick={() => void copy('key')}>
               Copiar clave
             </button>
-            <p role="status">{copied ? 'Clave copiada.' : ''}</p>
-            <ErrorText>{copied === false ? NOT_COPIED : ''}</ErrorText>
+            <p id={addressName}>La dirección va en la propiedad GASTOS_URL:</p>
+            <textarea
+              ref={addressBox}
+              className="field secret"
+              aria-label="Dirección para el script"
+              aria-describedby={addressName}
+              value={address}
+              readOnly
+              rows={3}
+              spellCheck={false}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <button className="button secondary large" type="button" onClick={() => void copy('address')}>
+              Copiar dirección
+            </button>
+            <p role="status">{copied?.ok ? COPY[copied.what].done : ''}</p>
+            <ErrorText>{copied && !copied.ok ? COPY[copied.what].failed : ''}</ErrorText>
           </>
         ) : (
           <>

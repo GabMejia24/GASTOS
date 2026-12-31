@@ -131,6 +131,37 @@ describe('the month', () => {
     expect(screen.getByText('2 movimientos sin contar')).toBeInTheDocument();
   });
 
+  const LINK = 'Ver los que no tienen categoría';
+  const loose = {
+    id: 'm1',
+    type: 'expense',
+    amount: 100,
+    occurred_on: '2027-01-18',
+    merchant: 'Comercio Ajeno',
+    status: 'held',
+  };
+
+  it('links from what is not counted to what has no category', async () => {
+    const { user } = await setup({ held: 1, movements: [loose] });
+    const card = screen.getByText('1 movimiento sin contar').closest<HTMLElement>('.card')!;
+    await user.click(await within(card).findByRole('link', { name: LINK }));
+    expect(window.location.pathname).toBe('/categoria/sin-categoria');
+    expect(await screen.findByRole('button', { name: /Comercio Ajeno/ })).toBeInTheDocument();
+  });
+
+  it('has no such link when everything has a category', async () => {
+    const { db } = await setup({ held: 1, movements: [{ ...loose, category_id: 'food' }] });
+    await waitFor(() => expect(db.names()).toContain('fin_category_movements'));
+    expect(screen.queryByRole('link', { name: LINK })).not.toBeInTheDocument();
+  });
+
+  it('keeps the link when it cannot be told whether there is something', async () => {
+    const db = createFakeDb(seed({ held: 1 }));
+    db.fail('fin_category_movements');
+    render(<App config={config} client={createFakeAuth(session, db).client} />);
+    expect(await screen.findByRole('link', { name: LINK })).toBeInTheDocument();
+  });
+
   it('asks for the rate when there are dollars without one', async () => {
     await setup({ missingRate: true });
     expect(screen.getByRole('link', { name: 'Escribe la tasa del dólar' })).toHaveAttribute('href', '/ajustes');
