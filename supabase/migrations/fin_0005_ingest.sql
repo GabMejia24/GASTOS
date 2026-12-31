@@ -205,20 +205,23 @@ as $$
      and (p_bank is null or public.fin_normalize(a.bank) = public.fin_normalize(p_bank))
 $$;
 
--- The account a notice speaks of: of its bank or, when that bank has none with
--- the ending, of any (PayPal names the card of another one). Null when unknown.
+-- The account a notice speaks of: of its bank. PayPal names the card of another
+-- one, so for it alone, when it has none with the ending, of any. Null when
+-- unknown.
 create function public.fin_ingest_account(p_user uuid, p_bank text, p_ending text)
 returns uuid
 language sql stable
 set search_path = ''
 as $$
-  select case when own.found = 0 then anywhere.account_id else own.account_id end
+  select case when own.found = 0 and public.fin_normalize(p_bank) = public.fin_normalize('PayPal')
+              then anywhere.account_id else own.account_id end
     from public.fin_ingest_match(p_user, p_bank, p_ending) own,
          public.fin_ingest_match(p_user, null, p_ending) anywhere
 $$;
 
 -- The movement of an understood notice, not yet saved. Its type stays null when
--- it cannot be made: an income without an amount nor a payroll to take it from.
+-- it cannot be made: an income without an amount nor a payroll to take it from,
+-- or a PayPal notice of anything but a purchase or a refund.
 create function public.fin_ingest_build(p_user uuid, p_bank text, p_received_at timestamptz, p_notice jsonb)
 returns public.fin_movements
 language plpgsql
@@ -231,7 +234,12 @@ declare
   v_bought public.fin_movements;
   v_account_kind text;
   v_cash int;
+  -- Anyone can make PayPal send a genuine email with words of their own.
+  v_paypal boolean := public.fin_normalize(p_bank) = public.fin_normalize('PayPal');
 begin
+  if v_paypal and v_kind not in ('purchase', 'refund') then
+    return v;
+  end if;
   select * into v_settings from public.fin_settings_for(p_user);
 
   v.id := gen_random_uuid();
@@ -334,11 +342,11 @@ begin
      or (v_kind = 'card_payment' and v.to_ending is not null and v.to_account_id is null) then
     v.review := v.review || 'unknown_ending'::text;
   end if;
-  -- Anyone can make PayPal send a genuine email with words of their own: a
-  -- purchase or a refund it tells counts only when it names a known account.
-  if v_kind in ('purchase', 'refund') and v.account_id is null
-     and public.fin_normalize(p_bank) = public.fin_normalize('PayPal') then
+  -- What PayPal tells never counts: a right card ending can be written too, and
+  -- the bank of the card tells the same purchase, maybe in another currency.
+  if v_paypal then
     v.status := 'held';
+    v.review := v.review || 'paypal'::text;
   end if;
   -- Without a rate the pesos are null, and nothing is said.
   if v.type = 'expense' and public.fin_movement_pesos(v) >= v_settings.high_amount then
@@ -449,10 +457,12 @@ as $$
                      and abs(extract(epoch from e.received_at - p_received_at)) <= 15 * 60) as soon,
              bool_or(e.email_id = p_email_id) as same_email,
              bool_or(e.kind = 'withdrawal') as withdrawal,
+             bool_and(public.fin_normalize(e.bank) = public.fin_normalize('PayPal')) as only_paypal,
              min(e.received_at) as received_at
         from public.fin_emails e
        where e.user_id = m.user_id and e.movement_id = m.id
-    ) n on not n.same_email
+    -- What PayPal told does not count, so another bank's notice is no copy of it.
+    ) n on not n.same_email and (n.same_bank or not n.only_paypal)
    where m.user_id = p_movement.user_id
      and m.source = 'email'
      and (m.status <> 'discarded'

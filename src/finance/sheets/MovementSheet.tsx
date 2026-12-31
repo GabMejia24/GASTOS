@@ -25,6 +25,8 @@ const REASONS: Record<string, string> = {
   unknown_ending: 'No se reconoció en cuál de tus cuentas fue.',
   high_amount: 'Es un monto alto.',
   duplicate: 'Puede estar repetido: se parece a otro ya guardado.',
+  paypal:
+    'Es un aviso de PayPal: no se cuenta. El banco de tu tarjeta normalmente avisa de la misma compra o devolución.',
 };
 
 export function accountName(accounts: Account[], id: string | null): string {
@@ -59,13 +61,6 @@ type Props = {
   onMoved: () => void;
   onClose: () => void;
 };
-
-/** A reason in words. One held for its account alone says so: a repeat is held whatever its account. */
-function reasonText(reason: string, held: boolean, all: string[]) {
-  const text = REASONS[reason] ?? 'Conviene revisarlo.';
-  if (reason !== 'unknown_ending' || !held || all.includes('duplicate')) return text;
-  return `${text.slice(0, -1)}, así que no se cuenta.`;
-}
 
 /** Everything known of one movement. Only its category can be changed. */
 export function MovementSheet({ movement, categoryId, movements, current, onMoved, onClose }: Props) {
@@ -139,7 +134,7 @@ export function MovementSheet({ movement, categoryId, movements, current, onMove
         {reasons.length > 0 && (
           <Detail term="Para revisar">
             {reasons.map((reason) => (
-              <span key={reason}>{reasonText(reason, movement.held, reasons)}</span>
+              <span key={reason}>{REASONS[reason] ?? 'Conviene revisarlo.'}</span>
             ))}
           </Detail>
         )}

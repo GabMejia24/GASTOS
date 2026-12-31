@@ -695,13 +695,14 @@ describe('why to look at a movement', () => {
     await waitFor(() => expect(detail('Para revisar')).toHaveTextContent(words));
   });
 
-  it('says that one held for its unknown account is not counted, and a new category does not count it', async () => {
-    const { db, user } = await openIt(reviewed(['unknown_ending'], { status: 'held' }));
+  it('says why one of PayPal is not counted, and a new category does not count it', async () => {
+    const { db, user } = await openIt(reviewed(['paypal'], { status: 'held' }));
     await waitFor(() =>
       expect(detail('Para revisar')).toHaveTextContent(
-        'No se reconoció en cuál de tus cuentas fue, así que no se cuenta.',
+        'Es un aviso de PayPal: no se cuenta. El banco de tu tarjeta normalmente avisa de la misma compra o devolución.',
       ),
     );
+    expect(detail('Para revisar')).not.toHaveTextContent(/confirm/i);
     expect(detail('Sin contar')).toHaveTextContent('Retenido');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Categoría' }), 'ride');
     await user.click(button('Guardar'));
@@ -710,16 +711,6 @@ describe('why to look at a movement', () => {
     await user.click(inicio());
     await user.click(main().getByRole('link', { name: /^Transporte/ }));
     expect(await movement('Dudoso')).toHaveTextContent('Sin contar: retenido');
-  });
-
-  it.each([
-    ['counted', ['unknown_ending']],
-    // Held as a possible repeat: the account is not why.
-    ['held', ['unknown_ending', 'duplicate']],
-  ])('does not blame the account when it is %s with %j', async (status, review) => {
-    await openIt(reviewed(review, { status }));
-    await waitFor(() => expect(detail('Para revisar')).toHaveTextContent('cuentas fue.'));
-    expect(detail('Para revisar')).not.toHaveTextContent('no se cuenta');
   });
 
   it('gives every reason, and no way to resolve them', async () => {

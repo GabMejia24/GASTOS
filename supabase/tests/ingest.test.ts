@@ -228,7 +228,7 @@ describe('a purchase', () => {
     });
   });
 
-  it('takes the only account with that ending in any bank', async () => {
+  it('takes, for PayPal, the only account with that ending in any bank', async () => {
     const { db, data } = context();
     expect(await one(db, { bank: 'PayPal', ending: '0014' })).toMatchObject({ account_id: data.card2 });
   });
@@ -239,7 +239,7 @@ describe('a purchase', () => {
     expect(await one(db, { bank: 'banco  unó' })).toMatchObject({ account_id: data.card });
     expect(await one(db, { bank: 'PayPal', amount: '7' })).toMatchObject({
       account_id: null,
-      review: ['unknown_ending'],
+      review: ['unknown_ending', 'paypal'],
     });
   });
 
@@ -818,15 +818,15 @@ describe('possible repeats', () => {
   });
 
   it.each([
-    ['2027-01-06', 'held'],
-    ['2027-01-04', 'held'],
-    ['2027-01-07', 'counted'],
-  ])('compares PayPal and the card with a day of margin: %s is %s', async (day, status) => {
+    ['2027-01-06', ['paypal', 'duplicate']],
+    ['2027-01-04', ['paypal', 'duplicate']],
+    ['2027-01-07', ['paypal']],
+  ])('compares PayPal with the card with a day of margin: %s gives %j', async (day, review) => {
     const { db } = context();
     await ingest(db, [item()]);
     const paypal = item({ bank: 'PayPal', occurred_on: day, received_at: `${day}T20:00:00-04:00` });
     await ingest(db, [paypal]);
-    expect(await of(db, paypal)).toMatchObject({ status });
+    expect(await of(db, paypal)).toMatchObject({ status: 'held', review });
   });
 
   it.each<[string, Item]>([
@@ -1249,17 +1249,16 @@ describe('the sums still reconcile', () => {
 });
 
 /**
- * Anyone can make PayPal send a genuine email with a subject and a body they wrote: what it
- * tells counts only when it names one of the user's cards.
+ * Anyone can make PayPal send a genuine email with a subject and a body they wrote, with a
+ * right card ending too, and in dollars when the bank tells pesos: it never counts.
  */
-describe('a PayPal notice of an unknown account', () => {
-  const paypal = (over: Item = {}) => item({ bank: 'PayPal', ending: null, merchant: 'Comercio Ajeno', ...over });
+describe('a PayPal notice', () => {
+  const paypal = (over: Item = {}) =>
+    item({ bank: 'PayPal', merchant: 'Comercio Ajeno', received_at: '2027-01-05T09:01:00-04:00', ...over });
   const value = async <T>(db: PGlite, call: string) =>
     (await run<{ v: T }>(db, a, `select public.${call} as v`)).rows[0]!.v;
-  const summary = (db: PGlite) =>
-    value<{ spent: number; held: number }>(db, "fin_month_summary('2027-01-01')");
-  const balances = (db: PGlite) =>
-    value<{ account_id: string; balance: number }[]>(db, 'fin_account_balances()');
+  const summary = (db: PGlite) => value<{ spent: number; held: number }>(db, "fin_month_summary('2027-01-01')");
+  const balances = (db: PGlite) => value<{ account_id: string; balance: number }[]>(db, 'fin_account_balances()');
 
   async function noted(db: PGlite, account: string) {
     await insert(db, 'fin_balances', {
@@ -1272,17 +1271,21 @@ describe('a PayPal notice of an unknown account', () => {
   }
 
   it.each([
-    ['purchase', null, ['category', 'unknown_ending']],
-    ['purchase', '9999', ['category', 'unknown_ending']],
-    ['refund', null, ['refund', 'unknown_ending']],
-    ['refund', '9999', ['refund', 'unknown_ending']],
-  ])('holds a %s with the ending %j, out of totals, balances and charts', async (kind, ending, review) => {
+    ['purchase', '1111'],
+    ['purchase', '9999'],
+    ['purchase', null],
+    ['refund', '1111'],
+    ['refund', '9999'],
+    ['refund', null],
+  ])('holds a %s with the ending %j, out of totals, balances and charts', async (kind, ending) => {
     const { db, data } = context();
     await noted(db, data.card);
     const before = await balances(db);
     const sent = paypal({ kind, ending });
     expect(await ingest(db, [sent])).toMatchObject({ saved: 1, pending: 1 });
-    expect(await of(db, sent)).toMatchObject({ status: 'held', account_id: null, review });
+    const movement = await of(db, sent);
+    expect(movement).toMatchObject({ status: 'held', account_id: ending === '1111' ? data.card : null });
+    expect(movement.review).toContain('paypal');
     expect(await summary(db)).toMatchObject({ spent: 0, held: 1 });
     expect(await value(db, "fin_month_comparison('2027-01-01')")).toMatchObject({ current_total: 0 });
     expect(await value(db, "fin_month_top('2027-01-01', 5)")).toMatchObject({ total_positive: 0, refunds: 0 });
@@ -1291,40 +1294,30 @@ describe('a PayPal notice of an unknown account', () => {
 
   it.each(['paypal', 'PAYPAL '])('knows the bank written as %j', async (bank) => {
     const { db } = context();
-    expect(await one(db, { bank, ending: null })).toMatchObject({ status: 'held' });
+    expect(await one(db, { bank })).toMatchObject({ status: 'held' });
   });
 
-  it('holds one whose ending two banks share, since no account is known', async () => {
-    const { db, data } = context();
-    await insert(db, 'fin_account_endings', { user_id: USER_A, account_id: data.card2, ending: '1111' });
-    expect(await one(db, { bank: 'PayPal' })).toMatchObject({ status: 'held', account_id: null });
-  });
-
-  it.each(['purchase', 'refund'])('counts a %s that names a registered card', async (kind) => {
-    const { db, data } = context();
-    expect(await one(db, { kind, bank: 'PayPal', ending: '0014' })).toMatchObject({
-      status: 'counted',
-      account_id: data.card2,
-    });
-    expect(await summary(db)).toMatchObject({ spent: kind === 'refund' ? -100 : 100, held: 0 });
-  });
-
-  it('still counts another bank with an unknown ending, with its reason', async () => {
+  it.each(['transfer', 'card_payment', 'withdrawal', 'income'])('of kind %s is not understood', async (kind) => {
     const { db } = context();
-    expect(await one(db, { bank: 'Banco Dos', ending: '9999' })).toMatchObject({
-      status: 'counted',
-      review: ['unknown_ending'],
-    });
-    expect(await summary(db)).toMatchObject({ spent: 100, held: 0 });
+    const sent = paypal({ kind, ending: '4444', to_ending: '3333' });
+    expect(await ingest(db, [sent])).toMatchObject({ saved: 0, pending: 1 });
+    expect(await movements(db)).toEqual([]);
+    expect(await states(db)).toEqual(['unread']);
+    expect(await ingest(db, [sent])).toMatchObject({ saved: 0, repeated: 1, pending: 1 });
   });
 
-  it.each(['before', 'after'])('counts once the money the bank of the card told %s it', async (order) => {
+  it.each([
+    ['DOP', '100.00', 'before'],
+    ['DOP', '100.00', 'after'],
+    ['USD', '1.70', 'before'],
+    ['USD', '1.70', 'after'],
+  ])('in %s %s does not stop what the bank told %s it from counting once', async (currency, amount, order) => {
     const { db, data } = context();
     await noted(db, data.card);
     const bank = at('09:00', { merchant: 'Comercio Ajeno' });
-    const other = paypal({ received_at: '2027-01-05T09:01:00-04:00' });
+    const other = paypal({ currency, amount });
     for (const sent of order === 'before' ? [bank, other] : [other, bank]) await ingest(db, [sent]);
-    expect(await of(db, bank)).toMatchObject({ status: 'counted', account_id: data.card });
+    expect(await of(db, bank)).toMatchObject({ status: 'counted', account_id: data.card, duplicate_of: null });
     expect(await of(db, other)).toMatchObject({ status: 'held' });
     expect(await summary(db)).toMatchObject({ spent: 100, held: 1 });
     expect(await balances(db)).toEqual([expect.objectContaining({ account_id: data.card, balance: 1100 })]);
@@ -1343,8 +1336,7 @@ describe('a PayPal notice of an unknown account', () => {
 
   it('gives nothing to a later refund of its merchant', async () => {
     const { db, data } = context();
-    const bought = paypal();
-    await ingest(db, [bought]);
+    await ingest(db, [paypal()]);
     await db.query('update public.fin_movements set category_id = $1, own_percent = 50', [data.fun]);
     expect(await one(db, { kind: 'refund', merchant: 'Comercio Ajeno' })).toMatchObject({
       category_id: null,
@@ -1354,12 +1346,31 @@ describe('a PayPal notice of an unknown account', () => {
 
   it('stays held when its category changes, also for always', async () => {
     const { db, data } = context();
-    const held = await one(db, { bank: 'PayPal', ending: null, merchant: 'Comercio Ajeno' });
+    const held = await one(db, { bank: 'PayPal', merchant: 'Comercio Ajeno' });
     await run(db, a, 'select public.fin_set_movement_category($1, $2, $3)', [held.id, data.fun, true]);
-    expect(await movements(db)).toMatchObject([
-      { status: 'held', category_id: data.fun, review: ['unknown_ending'] },
-    ]);
+    expect(await movements(db)).toMatchObject([{ status: 'held', category_id: data.fun, review: ['paypal'] }]);
     expect(await summary(db)).toMatchObject({ spent: 0, held: 1 });
+  });
+});
+
+/** Only PayPal names the card of another bank. */
+describe('an ending of another bank', () => {
+  it.each(['purchase', 'refund'])('leaves the account of a %s unknown, and counts it', async (kind) => {
+    const { db } = context();
+    expect(await one(db, { kind, ending: '0014' })).toMatchObject({
+      account_id: null,
+      ending: '0014',
+      status: 'counted',
+      review: expect.arrayContaining(['unknown_ending']),
+    });
+  });
+
+  it('is not the origin of a transfer either, whose destination may be of any bank', async () => {
+    const { db, data } = context();
+    expect(await one(db, { kind: 'transfer', ending: '5555', to_ending: '0014' })).toMatchObject({
+      account_id: null,
+      to_account_id: data.card2,
+    });
   });
 });
 
@@ -1533,7 +1544,8 @@ describe('one payment told by several notices', () => {
     await everyOrder([pay, receipt], (order) =>
       order[0] === pay
         ? { movements: ['held unknown_destination', HELD], balances: {} }
-        : { movements: ['counted', 'held unknown_destination duplicate'], balances: { debit: 900, card2: 900 } },
+        : // The receiving bank cannot name an account of another one as origin.
+          { movements: ['counted', 'held unknown_destination duplicate'], balances: { card2: 900 } },
     );
   });
 
@@ -1677,7 +1689,7 @@ describe('one payment told by several notices', () => {
   });
 
   it('keeps two payments of one bank to two unregistered cards from one account', async () => {
-    const paid = (time: string, to_ending: string) => payment(time, { ending: '4444', to_ending });
+    const paid = (time: string, to_ending: string) => payment(time, { bank: 'Banco Uno', ending: '4444', to_ending });
     await everyOrder([paid('10:00', '8888'), paid('10:01', '7777')], () => ({
       movements: ['counted unknown_ending', 'counted unknown_ending'],
       balances: { debit: 800 },
@@ -1693,7 +1705,8 @@ describe('one payment told by several notices', () => {
   ])('never takes a withdrawal and a payment for one: %s', async (_name, over) => {
     await everyOrder([withdrawal('10:00'), payment('10:05', { ...over, ending: '4444' })], () => ({
       movements: ['counted', over.to_ending ? 'counted unknown_ending' : 'counted'],
-      balances: { debit: 800, cash: 1100 },
+      // Only the bank of the account can name it as origin.
+      balances: { debit: over.bank ? 800 : 900, cash: 1100 },
     }));
   });
 
